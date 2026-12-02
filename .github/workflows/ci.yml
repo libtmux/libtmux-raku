@@ -172,9 +172,10 @@ jobs:
           raku-version: ${{ needs.prepare.outputs.compiler }}
       - name: Build the verified tmux source
         id: tmux
-        uses: libtmux/.github/actions/build-tmux@30f81842b1e639ea4e25f93f1f2543504178e228
+        uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
         with:
-          ref: ${{ matrix.commit }}
+          version: ${{ matrix.commit }}
+          add-to-path: false
       - name: Check the built tmux version
         env:
           TMUX_BINARY: ${{ steps.tmux.outputs.binary }}
