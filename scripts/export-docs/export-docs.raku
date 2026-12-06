@@ -323,6 +323,8 @@ multi sub MAIN(Str:D :$output = 'docs/_build/api.json',
     die 'Metadata changed during documentation extraction' unless %hashes<META6.json> eq $meta-hash;
 
     # Run --surface and largest files first so slow units do not form a serial tail.
+    my $cache = $unit-cache-dir.chars ?? $unit-cache-dir.IO !! Nil;
+    $cache.mkdir(:parents) if $cache.defined;
     my @tasks = ('__surface__', |@files.sort({ -.IO.s }), $catalogue-guide);
     my $workers = ($jobs max 1) min @tasks.elems;
     my $queue = Channel.new;
@@ -333,22 +335,22 @@ multi sub MAIN(Str:D :$output = 'docs/_build/api.json',
     await (1 .. $workers).map: {
         start {
             while (my $task = $queue.receive).defined {
-                my $raw = $task eq '__surface__'
-                    ?? command($*EXECUTABLE.Str, '-I.', $*PROGRAM-NAME, '--surface')
-                    !! command($*EXECUTABLE.Str, '-I.', $*PROGRAM-NAME, "--unit=$task");
+                my $raw;
+                my $cached = $cache.defined && $task ne '__surface__'
+                    ?? $cache.add("{%hashes{$task}}.json") !! Nil;
+                if $cached.defined && $cached.f {
+                    $raw = $cached.slurp.chomp;
+                } else {
+                    $raw = $task eq '__surface__'
+                        ?? command($*EXECUTABLE.Str, '-I.', $*PROGRAM-NAME, '--surface')
+                        !! command($*EXECUTABLE.Str, '-I.', $*PROGRAM-NAME, "--unit=$task");
+                    $cached.spurt($raw ~ "\n") if $cached.defined;
+                }
                 my %parsed = from-json($raw);
                 $lock.protect({ %extracted{$task} = %(raw => $raw, parsed => %parsed) });
             }
         }
     };
-
-    if $unit-cache-dir.chars {
-        my $cache = $unit-cache-dir.IO;
-        $cache.mkdir(:parents);
-        for @files -> $file {
-            $cache.add("{%hashes{$file}}.json").spurt(%extracted{$file}<raw> ~ "\n");
-        }
-    }
 
     my @declarations;
     my %guides;

@@ -137,16 +137,21 @@ jobs:
             --format=rakudoc \
             --output=docs/reference/catalogue.rakudoc \
             --check
+      - name: Cache extracted documentation units
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/export-docs-units
+          key: raku-export-docs-${{ runner.os }}-${{ runner.arch }}-${{ needs.prepare.outputs.compiler }}-${{ hashFiles('.tool-versions', 'META6.json', 'lib/**', 'resources/**', 'docs/reference/catalogue.rakudoc', 'scripts/export-docs/export-docs.raku') }}
       - name: Extract the native public API
         run: |
           /usr/bin/time -f 'whole command: %e s' raku -I. scripts/export-docs/export-docs.raku \
             --output=docs/_build/api.json \
-            --unit-cache-dir="$RUNNER_TEMP/export-docs-units"
+            --unit-cache-dir=".cache/export-docs-units"
       - name: Require documentation for every public declaration
         run: raku -I. scripts/export-docs/export-docs.raku --require-documented=docs/_build/api.json
       - name: Script contracts
         env:
-          LIBTMUX_EXPORT_DOCS_UNIT_CACHE: ${{ runner.temp }}/export-docs-units
+          LIBTMUX_EXPORT_DOCS_UNIT_CACHE: .cache/export-docs-units
         run: |
           /usr/bin/time -f 'whole command: %e s' prove6 --jobs=4 -I. scripts
       - name: Check the documentation examples against their source
@@ -212,7 +217,10 @@ jobs:
         env:
           TMUX_BINARY: ${{ steps.tmux.outputs.binary }}
         run: '"$TMUX_BINARY" -V | grep --line-regexp --fixed-strings "tmux $TMUX_VERSION"'
-      - name: Warm precompilation store
+      - name: Warm library precompilation store
+        run: |
+          /usr/bin/time -f 'whole command: %e s' raku -I. -c lib/LibTmux.rakumod
+      - name: Warm fixture precompilation store
         run: |
           /usr/bin/time -f 'whole command: %e s' raku -I. -It/lib -c t/lib/Test/LibTmux/Fixture.rakumod
       - name: Required live contracts

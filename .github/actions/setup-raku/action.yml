@@ -60,4 +60,4 @@ runs:
         path: |
           .precomp
           t/lib/.precomp
-        key: raku-precomp-${{ runner.os }}-${{ runner.arch }}-${{ inputs.raku-version }}-${{ hashFiles('.tool-versions', 'META6.json', 'lib/**', 'resources/**', 't/lib/**') }}
+        key: raku-precomp-${{ runner.os }}-${{ runner.arch }}-${{ inputs.raku-version }}-${{ inputs.profile }}-${{ hashFiles('.tool-versions', 'META6.json', 'lib/**', 'resources/**', 't/lib/**') }}
