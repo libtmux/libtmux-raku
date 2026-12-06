@@ -76,3 +76,5 @@ compiler is that release, so the `sed` line carries no checks.
 of checking out the repository, installing Rakudo, and installing `JSON::Fast`
 to run a Raku aggregator script (which took 26 s in CI run 46847172878 vs
 7 s total and 1 s script execution in CI run 47697497837).
+
+<!-- path-filter verification -->
