@@ -44,8 +44,8 @@ sub MAIN(Str:D :$archive = '', Bool :$registry = False) {
     my $distribution = $registry
         ?? "{$metadata<name>}:ver<{$metadata<version>}>:auth<{$metadata<auth>}>"
         !! $package.Str;
-    my $installation = run 'zef', |($registry ?? ['--update'] !! []), 'install', $distribution,
-        "--install-to=inst#{$installed}", :env(%environment);
+    my $installation = run 'zef', |($registry ?? ['--update'] !! []), 'install', '--/test',
+        $distribution, "--install-to=inst#{$installed}", :env(%environment);
     die 'isolated package installation failed' unless $installation.exitcode == 0;
 
     my $consumer = $temporary.add('consumer');

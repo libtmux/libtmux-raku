@@ -1,7 +1,10 @@
 # Releasing LibTmux
 
-Package versions use three numeric components, such as `0.0.2`; annotated
-Git tags add a `v` prefix, such as `v0.0.2`. The first published version is
+Package versions use three numeric components, such as `0.0.2`, or a
+numbered prerelease suffix (`-alpha.N`, `-beta.N`, or `-rc.N`), such as
+`0.0.2-alpha.1`. Annotated Git tags add a `v` prefix, such as `v0.0.2` or
+`v0.0.2-alpha.1`; prerelease tags mark the resulting GitHub release as a
+prerelease. The first published version is
 [`0.0.1`](https://github.com/libtmux/libtmux-raku/releases/tag/v0.0.1).
 Pushing a version tag starts the
 [Release workflow](workflows/release.yml): CI validates the tagged commit,

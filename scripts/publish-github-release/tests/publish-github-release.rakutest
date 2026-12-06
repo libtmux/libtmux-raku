@@ -34,8 +34,9 @@ given "@*ARGS[0] @*ARGS[1]" {
         print to-json($release.defined ?? [$[$release]] !! [$[]]);
     }
     when 'release create' {
-        $log.spurt("create\n", :append);
-        $state.spurt('{"tag_name":"v0.0.1","draft":true,"assets":[]}');
+        my $pre = @*ARGS.first(* eq '--prerelease').defined ?? ' --prerelease' !! '';
+        $log.spurt("create$pre\n", :append);
+        $state.spurt(to-json({ tag_name => @*ARGS[2], draft => True, assets => [] }));
     }
     when 'release upload' {
         my $file = @*ARGS[3].IO;
@@ -54,9 +55,9 @@ $gh.chmod(0o700);
 temp %*ENV<PATH> = $directory.Str ~ ':' ~ %*ENV<PATH>;
 temp %*ENV<RELEASE_FIXTURE> = $directory.Str;
 
-sub publish() {
+sub publish(Str:D $tag = 'v0.0.1') {
     my $process = run $*EXECUTABLE.Str, $script.Str,
-        $directory.Str, 'v0.0.1', 'libtmux/libtmux-raku', :out, :err;
+        $directory.Str, $tag, 'libtmux/libtmux-raku', :out, :err;
     $process.out.slurp(:close);
     my $err = $process.err.slurp(:close);
     ($process.exitcode, $err)
@@ -95,5 +96,17 @@ $directory.add('api-fails').spurt('');
 ($status, $err) = publish;
 isnt $status, 0, 'an API failure is not treated as an absent release';
 is $log.slurp, '', 'an API failure makes no release changes';
+
+$directory.add('api-fails').unlink;
+my $alpha-archive = $directory.add('LibTmux-0.0.2-alpha.1.tar.gz');
+$alpha-archive.spurt('alpha archive bytes');
+my $alpha-sum = run 'sha256sum', $alpha-archive.basename, :cwd($directory), :out;
+$sums.spurt($alpha-sum.out.slurp(:close));
+$state.spurt('null');
+$log.spurt('');
+($status, $err) = publish('v0.0.2-alpha.1');
+is $status, 0, 'a prerelease tag creates a GitHub prerelease';
+is $log.slurp, "create --prerelease\nupload LibTmux-0.0.2-alpha.1.tar.gz\nupload SHA256SUMS\npublish\n",
+    'prerelease flag is passed for alpha tags';
 
 done-testing;

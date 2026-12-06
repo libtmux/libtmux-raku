@@ -22,8 +22,8 @@ sub capture(*@command, :$cwd = $*CWD --> Str:D) {
 #| `--source` is the repository to archive and `--commit` the commit to pack.
 sub MAIN(Str:D $directory, Str:D $version, Str:D :$source = $?FILE.IO.parent(3).Str,
          Str:D :$commit = 'HEAD') {
-    refuse "Version must have three numeric components: $version"
-        unless $version ~~ /^ \d+ '.' \d+ '.' \d+ $/;
+    refuse "Version must have three numeric components with optional prerelease suffix: $version"
+        unless $version ~~ /^ \d+ '.' \d+ '.' \d+ [ '-' [ 'alpha' | 'beta' | 'rc' ] '.' <[1..9]> <[0..9]>* ]? $/;
     my $target = $directory.IO.absolute.IO;
     my $name = "LibTmux-$version.tar.gz";
     refuse "$target already holds $name or SHA256SUMS"

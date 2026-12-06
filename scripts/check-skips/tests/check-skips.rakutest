@@ -30,4 +30,20 @@ for 'ok 2 # SKIP no tmux', 'ok 2 - name # skip', 'ok 2 #Skip reason', 'ok 2 - na
     ok $err.contains($line), "'$line' is quoted";
 }
 
+if (try require App::Prove6) !=== Nil {
+    my $suite = $directory.add('suite');
+    $suite.mkdir;
+    $suite.add('01-pass.rakutest').spurt("use v6.d;\nuse Test;\nok True, 'passes';\ndone-testing;\n");
+    $suite.add('02-skip.rakutest').spurt("use v6.d;\nuse Test;\nskip 'intentional parallel skip';\ndone-testing;\n");
+    my $prove = run 'prove6', '--jobs=4', '--verbose', $suite.Str, :out, :err;
+    my $prove-tap = $prove.out.slurp(:close);
+    $prove.err.slurp(:close);
+    is $prove.exitcode, 0, 'parallel prove6 succeeds when a subtest skips';
+    ($status, $out, $err) = check($prove-tap);
+    is $status, 1, 'check-skips rejects skipped tests emitted under prove6 --jobs=4 --verbose';
+    like $err, /'intentional parallel skip'/, 'check-skips quotes the parallel skipped test';
+    .unlink for $suite.dir;
+    $suite.rmdir;
+}
+
 done-testing;

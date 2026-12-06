@@ -9,8 +9,9 @@ sub MAIN(Str:D $tag, Str:D :$meta = 'META6.json', Str:D :$dist = '',
     my %metadata = from-json($meta.IO.slurp);
     die 'Release distribution must be LibTmux' unless %metadata<name> eq 'LibTmux';
     my $version = %metadata<version>;
-    die 'Release version must have three numeric components'
-        unless $version ~~ Str && $version ~~ /^ \d+ '.' \d+ '.' \d+ $/;
+    die 'Release version must have three numeric components with optional prerelease suffix'
+        unless $version ~~ Str
+            && $version ~~ /^ \d+ '.' \d+ '.' \d+ [ '-' [ 'alpha' | 'beta' | 'rc' ] '.' <[1..9]> <[0..9]>* ]? $/;
     die "Tag must match META6.json version: expected v$version"
         unless ($tag || "v$version") eq "v$version";
     die 'Release authority must be zef:libtmux'

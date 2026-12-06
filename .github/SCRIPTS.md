@@ -55,7 +55,7 @@ library. Do not add shell or Python script files.
   second language.
 - Test data that is not a comparison, such as workspace files a loader reads.
 
-## Measured exception
+## Measured exceptions
 
 `ci.yml` step "Read the declared compiler" runs one `sed` substitution on
 `.tool-versions` before any Raku exists, because its output chooses the
@@ -71,3 +71,7 @@ $ gh run view 43799750176 --repo libtmux/libtmux-raku --json jobs
 `check-tool-versions` runs after the install and checks that
 `.tool-versions` holds one well-formed `raku` entry and that the installed
 compiler is that release, so the `sed` line carries no checks.
+
+`ci.yml` job `required` uses `actions/github-script` on `ubuntu-slim` instead
+of checking out the repository, installing Rakudo, and installing `JSON::Fast`
+to run a Raku aggregator script (which took 26 s in CI run 46847172878).

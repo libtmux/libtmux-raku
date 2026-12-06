@@ -34,38 +34,65 @@ env:
 jobs:
   prepare:
     name: Prepare
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      run_ci: ${{ steps.scope.outputs.run_ci }}
       compiler: ${{ steps.compiler.outputs.version }}
       matrix: ${{ steps.matrix.outputs.value }}
       version: ${{ steps.release.outputs.version }}
     steps:
+      - name: Classify changed paths
+        id: changes
+        if: github.event_name == 'pull_request' && !inputs.release
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!.github/workflows/docs.yml'
+              - '!**/*.md'
+              - '!*.md'
+              - '!assets/**'
+      - name: Decide whether code checks apply
+        id: scope
+        env:
+          SHOULD_RUN: ${{ github.event_name != 'pull_request' || inputs.release || steps.changes.outputs.code == 'true' }}
+        run: printf 'run_ci=%s\n' "$SHOULD_RUN" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.scope.outputs.run_ci == 'true'
         with:
           persist-credentials: false
       - name: Read the declared compiler
         id: compiler
+        if: steps.scope.outputs.run_ci == 'true'
         run: sed --quiet 's/^raku /version=/p' .tool-versions >> "$GITHUB_OUTPUT"
-      - uses: Raku/setup-raku@8602b3572876ee7a5e304837c3183cf913a78f47 # v1.15.0
+      - uses: ./.github/actions/setup-raku
+        if: steps.scope.outputs.run_ci == 'true'
         with:
           raku-version: ${{ steps.compiler.outputs.version }}
-      - name: Install declared dependencies
-        run: zef install --deps-only .
+          profile: deps
       - name: Check the declared compiler
+        if: steps.scope.outputs.run_ci == 'true'
         run: raku scripts/check-tool-versions/check-tool-versions.raku
       - name: Validate release metadata
         id: release
+        if: steps.scope.outputs.run_ci == 'true'
         env:
           RELEASE_TAG: ${{ inputs.release && github.ref_type == 'tag' && github.ref_name || '' }}
         run: raku scripts/check-release/check-release.raku --github-output "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - name: Derive supported endpoints
         id: matrix
+        if: steps.scope.outputs.run_ci == 'true'
         run: raku -I. scripts/ci-matrix/ci-matrix.raku --github-output >> "$GITHUB_OUTPUT"
 
   quality:
     name: Quality
     needs: prepare
+    if: needs.prepare.outputs.run_ci == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -77,13 +104,11 @@ jobs:
           persist-credentials: false
       - name: Check example width
         uses: libtmux/.github/actions/check-example-width@bd3bae79572512da032287202d74c8da03b5967b
-      - uses: Raku/setup-raku@8602b3572876ee7a5e304837c3183cf913a78f47 # v1.15.0
+      - uses: ./.github/actions/setup-raku
         with:
           raku-version: ${{ needs.prepare.outputs.compiler }}
-      - name: Install package dependencies
-        run: zef install --deps-only .
-      - name: Install author dependencies
-        run: zef install Test::META App::Prove6
+          profile: quality
+          cache-precomp: 'true'
       - name: Source hygiene and package inventory
         run: |
           /usr/bin/time -f 'whole command: %e s' raku scripts/check-source/check-source.raku
@@ -95,13 +120,10 @@ jobs:
           /usr/bin/time -f 'whole command: %e s' raku scripts/check-compile/check-compile.raku examples scripts t/lib
       - name: Pure contracts
         run: |
-          /usr/bin/time -f 'whole command: %e s' prove6 --jobs=2 -I. t
+          /usr/bin/time -f 'whole command: %e s' prove6 --jobs=4 -I. t
       - name: Package metadata
         run: |
           /usr/bin/time -f 'whole command: %e s' raku xt/meta.rakutest
-      - name: Script contracts
-        run: |
-          /usr/bin/time -f 'whole command: %e s' prove6 --jobs=2 -I. scripts
       - name: Check the generated accessors
         run: |
           /usr/bin/time -f 'whole command: %e s' raku -I. scripts/catalogue/catalogue.raku \
@@ -117,9 +139,15 @@ jobs:
       - name: Extract the native public API
         run: |
           /usr/bin/time -f 'whole command: %e s' raku -I. scripts/export-docs/export-docs.raku \
-            --output=docs/_build/api.json
+            --output=docs/_build/api.json \
+            --unit-cache-dir="$RUNNER_TEMP/export-docs-units"
       - name: Require documentation for every public declaration
         run: raku -I. scripts/export-docs/export-docs.raku --require-documented=docs/_build/api.json
+      - name: Script contracts
+        env:
+          LIBTMUX_EXPORT_DOCS_UNIT_CACHE: ${{ runner.temp }}/export-docs-units
+        run: |
+          /usr/bin/time -f 'whole command: %e s' prove6 --jobs=4 -I. scripts
       - name: Check the documentation examples against their source
         run: |
           /usr/bin/time -f 'whole command: %e s' raku scripts/check-examples/check-examples.raku --check-source
@@ -156,6 +184,7 @@ jobs:
   live:
     name: tmux ${{ matrix.tmux }}
     needs: prepare
+    if: needs.prepare.outputs.run_ci == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -167,27 +196,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Raku/setup-raku@8602b3572876ee7a5e304837c3183cf913a78f47 # v1.15.0
+      - uses: ./.github/actions/setup-raku
         with:
           raku-version: ${{ needs.prepare.outputs.compiler }}
+          profile: test
+          cache-precomp: 'true'
       - name: Build the verified tmux source
         id: tmux
-        uses: libtmux/.github/actions/build-tmux@30f81842b1e639ea4e25f93f1f2543504178e228
+        uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
         with:
-          ref: ${{ matrix.commit }}
+          version: ${{ matrix.commit }}
+          add-to-path: false
       - name: Check the built tmux version
         env:
           TMUX_BINARY: ${{ steps.tmux.outputs.binary }}
         run: '"$TMUX_BINARY" -V | grep --line-regexp --fixed-strings "tmux $TMUX_VERSION"'
-      - name: Install package dependencies
-        run: zef install --deps-only .
-      - name: Install test dependencies
-        run: zef install App::Prove6
       - name: Required live contracts
         env:
           LIBTMUX_TEST_TMUX: ${{ steps.tmux.outputs.binary }}
         run: |
-          /usr/bin/time -f 'whole command: %e s' prove6 --verbose -I. -It/lib xt/live \
+          /usr/bin/time -f 'whole command: %e s' prove6 --jobs=4 --verbose -I. -It/lib xt/live \
             | raku scripts/check-skips/check-skips.raku
       - name: Execute self-checking examples
         env:
@@ -199,32 +227,99 @@ jobs:
     name: Required checks
     if: always()
     needs: [prepare, quality, live]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: Raku/setup-raku@8602b3572876ee7a5e304837c3183cf913a78f47 # v1.15.0
-        with:
-          raku-version: ${{ needs.prepare.outputs.compiler }}
-      - name: Install declared dependencies
-        run: zef install --deps-only .
       - name: Require every declared job
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          GH_TOKEN: ${{ github.token }}
+          RUN_CI: ${{ needs.prepare.outputs.run_ci }}
+          IS_RELEASE: ${{ inputs.release }}
           MATRIX: ${{ needs.prepare.outputs.matrix }}
           PREPARE_RESULT: ${{ needs.prepare.result }}
           QUALITY_RESULT: ${{ needs.quality.result }}
           LIVE_RESULT: ${{ needs.live.result }}
-        run: |
-          raku scripts/check-required/check-required.raku \
-            --prepare="$PREPARE_RESULT" \
-            --quality="$QUALITY_RESULT" \
-            --live="$LIVE_RESULT" \
-            --matrix="$MATRIX" \
-            --repository="$GITHUB_REPOSITORY" \
-            --run-id="$GITHUB_RUN_ID"
+        with:
+          script: |
+            const { RUN_CI, IS_RELEASE, MATRIX, PREPARE_RESULT, QUALITY_RESULT, LIVE_RESULT } = process.env;
+            if (PREPARE_RESULT !== 'success') {
+              core.setFailed(`The prepare job finished as ${PREPARE_RESULT}, not success`);
+              return;
+            }
+            if (RUN_CI === 'false' && IS_RELEASE !== 'true') {
+              if (QUALITY_RESULT !== 'skipped' || LIVE_RESULT !== 'skipped') {
+                core.setFailed(`Expected quality/live skipped for non-code PR, got quality=${QUALITY_RESULT}, live=${LIVE_RESULT}`);
+                return;
+              }
+              core.info('PASS: non-code PR skipped heavy checks');
+              return;
+            }
+            for (const [key, value] of [['prepare', PREPARE_RESULT], ['quality', QUALITY_RESULT], ['live', LIVE_RESULT]]) {
+              if (value !== 'success') {
+                core.setFailed(`The ${key} job finished as ${value}, not success`);
+                return;
+              }
+            }
+            const matrix = JSON.parse(MATRIX);
+            if (!matrix || typeof matrix !== 'object' || Array.isArray(matrix) || Object.keys(matrix).join(',') !== 'include') {
+              core.setFailed('The matrix must be an object with only an include list');
+              return;
+            }
+            const include = matrix.include;
+            if (!Array.isArray(include) || (include.length !== 1 && include.length !== 2)) {
+              core.setFailed('The matrix must list one or two endpoints');
+              return;
+            }
+            const seenTmux = new Set();
+            const seenCommit = new Set();
+            for (const ep of include) {
+              if (!ep || typeof ep !== 'object' || Array.isArray(ep) || Object.keys(ep).sort().join(',') !== 'commit,tmux') {
+                core.setFailed('Every endpoint must hold only a commit and a tmux version');
+                return;
+              }
+              if (typeof ep.tmux !== 'string' || !/^[0-9]+\.[0-9]+[a-z]?$/.test(ep.tmux)) {
+                core.setFailed(`Invalid tmux version in the matrix: ${JSON.stringify(ep.tmux)}`);
+                return;
+              }
+              if (typeof ep.commit !== 'string' || !/^[0-9a-f]{40}$/.test(ep.commit)) {
+                core.setFailed(`Invalid tmux commit in the matrix: ${JSON.stringify(ep.commit)}`);
+                return;
+              }
+              if (seenTmux.has(ep.tmux)) {
+                core.setFailed('The matrix repeats a tmux version');
+                return;
+              }
+              if (seenCommit.has(ep.commit)) {
+                core.setFailed('The matrix repeats a tmux commit');
+                return;
+              }
+              seenTmux.add(ep.tmux);
+              seenCommit.add(ep.commit);
+            }
+            const expected = ['Prepare', 'Quality', ...include.map((ep) => `tmux ${ep.tmux}`)];
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: context.runId,
+              filter: 'latest',
+              per_page: 100,
+            });
+            for (const name of expected) {
+              const found = jobs.filter((job) => job.name.split(' / ').at(-1) === name);
+              if (found.length !== 1) {
+                core.setFailed(`Expected one ${name} job, found ${found.length}`);
+                return;
+              }
+              if (found[0].status !== 'completed') {
+                core.setFailed(`The ${name} job is ${found[0].status}, not completed`);
+                return;
+              }
+              if (found[0].conclusion !== 'success') {
+                core.setFailed(`The ${name} job concluded ${found[0].conclusion}, not success`);
+                return;
+              }
+            }
+            core.info(`PASS: ${expected.join(', ')} succeeded`);

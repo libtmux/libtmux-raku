@@ -51,4 +51,9 @@ isnt $status, 0, 'a version that could escape the directory is refused';
 like $err, /'three numeric components'/, 'the refusal names the version rule';
 nok $directory.add('other').e, 'a refused version creates no directory';
 
+my $alpha-out = $directory.add('alpha');
+($status, $err) = build($alpha-out.Str, '0.0.2-alpha.1');
+is $status, 0, 'a prerelease version archive is built';
+ok $alpha-out.add('LibTmux-0.0.2-alpha.1.tar.gz').f, 'the prerelease archive is named for the version';
+
 done-testing;

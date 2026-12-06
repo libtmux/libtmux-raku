@@ -178,11 +178,23 @@ sub public-members(@declarations, *@owners) {
     @declarations.grep({ (.<parent> // '') eq any(@owners) && .<kind> eq any(<method property>) })
         .map(*.<name>).unique.sort.List
 }
-subtest 'the Server class doc lists every public member in its capability directory' => {
+sub unit-for(Str:D $relative) {
+    my $cache = %*ENV<LIBTMUX_EXPORT_DOCS_UNIT_CACHE> // '';
+    if $cache.chars {
+        my $sum = run 'sha256sum', $relative, :out;
+        if $sum.exitcode == 0 {
+            my $hash = $sum.out.slurp(:close).words[0];
+            my $cached = $cache.IO.add("$hash.json");
+            return (0, from-json($cached.slurp)) if $cached.f;
+        }
+    }
     my $unit = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku',
-        '--unit=lib/LibTmux/Server.rakumod', :out;
-    my %server = from-json($unit.out.slurp(:close));
-    is $unit.exitcode, 0, 'the Server module extracts';
+        "--unit=$relative", :out;
+    ($unit.exitcode, from-json($unit.out.slurp(:close)))
+}
+subtest 'the Server class doc lists every public member in its capability directory' => {
+    my ($status, %server) = unit-for('lib/LibTmux/Server.rakumod');
+    is $status, 0, 'the Server module extracts';
     my @members = public-members(%server<declarations>, 'LibTmux::Server');
     ok @members.elems, 'the Server declares public members';
     ok directory-of(%server<guide>).lines.grep(*.starts-with('**')).elems >= 3,
@@ -211,10 +223,8 @@ subtest 'an artifact that lists undocumented declarations fails the documentatio
 
 # Outer: compiling Model.rakumod for extraction takes about a minute.
 subtest 'each reference class doc lists every public method in its capability directory' => {
-    my $unit = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku',
-        '--unit=lib/LibTmux/Model.rakumod', :out;
-    my %model = from-json($unit.out.slurp(:close));
-    is $unit.exitcode, 0, 'the Model module extracts';
+    my ($status, %model) = unit-for('lib/LibTmux/Model.rakumod');
+    is $status, 0, 'the Model module extracts';
     my @declarations = %model<declarations>.List;
     for <SessionRef WindowRef PaneRef> -> $name {
         my $id = "LibTmux::Model::$name";
