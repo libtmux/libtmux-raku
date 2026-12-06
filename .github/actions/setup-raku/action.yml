@@ -57,5 +57,7 @@ runs:
       if: inputs.cache-precomp == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: .precomp
-        key: raku-precomp-${{ runner.os }}-${{ runner.arch }}-${{ inputs.raku-version }}-${{ hashFiles('.tool-versions', 'META6.json', 'lib/**', 'resources/**') }}
+        path: |
+          .precomp
+          t/lib/.precomp
+        key: raku-precomp-${{ runner.os }}-${{ runner.arch }}-${{ inputs.raku-version }}-${{ hashFiles('.tool-versions', 'META6.json', 'lib/**', 'resources/**', 't/lib/**') }}

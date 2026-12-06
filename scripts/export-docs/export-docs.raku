@@ -309,7 +309,7 @@ multi sub MAIN(Str:D :$require-documented!) {
     say 'Every public declaration is documented';
 }
 multi sub MAIN(Str:D :$output = 'docs/_build/api.json',
-               Int:D :$jobs = ($*KERNEL.cpu-cores max 1 min 8),
+               Int:D :$jobs = (($*KERNEL.cpu-cores max 1) min 8),
                Str:D :$unit-cache-dir = '') {
     my $revision = command('git', 'rev-parse', 'HEAD');
     my $meta-hash = input-hashes(['META6.json'])<META6.json>;
@@ -323,8 +323,8 @@ multi sub MAIN(Str:D :$output = 'docs/_build/api.json',
     die 'Metadata changed during documentation extraction' unless %hashes<META6.json> eq $meta-hash;
 
     # Run --surface and largest files first so slow units do not form a serial tail.
-    my @tasks = ('__surface__', |@files.sort(-*.IO.s), $catalogue-guide);
-    my $workers = $jobs max 1 min @tasks.elems;
+    my @tasks = ('__surface__', |@files.sort({ -.IO.s }), $catalogue-guide);
+    my $workers = ($jobs max 1) min @tasks.elems;
     my $queue = Channel.new;
     $queue.send($_) for @tasks;
     $queue.send(Any) for ^$workers;
@@ -337,7 +337,7 @@ multi sub MAIN(Str:D :$output = 'docs/_build/api.json',
                     ?? command($*EXECUTABLE.Str, '-I.', $*PROGRAM-NAME, '--surface')
                     !! command($*EXECUTABLE.Str, '-I.', $*PROGRAM-NAME, "--unit=$task");
                 my %parsed = from-json($raw);
-                $lock.protect({ %extracted{$task} = ($raw, %parsed) });
+                $lock.protect({ %extracted{$task} = %(raw => $raw, parsed => %parsed) });
             }
         }
     };
@@ -346,7 +346,7 @@ multi sub MAIN(Str:D :$output = 'docs/_build/api.json',
         my $cache = $unit-cache-dir.IO;
         $cache.mkdir(:parents);
         for @files -> $file {
-            $cache.add("{%hashes{$file}}.json").spurt(%extracted{$file}[0] ~ "\n");
+            $cache.add("{%hashes{$file}}.json").spurt(%extracted{$file}<raw> ~ "\n");
         }
     }
 
@@ -354,13 +354,13 @@ multi sub MAIN(Str:D :$output = 'docs/_build/api.json',
     my %guides;
     my %guide-links;
     for @files -> $file {
-        my %unit = %extracted{$file}[1];
+        my %unit = %extracted{$file}<parsed>;
         @declarations.append(|%unit<declarations>);
         my $module = %meta<provides>.keys.first({ %meta<provides>{$_} eq $file });
         %guides{$module} = %unit<guide> if %unit<guide>.chars;
         %guide-links{$module} = %unit<guideLinks>;
     }
-    my %surface = %extracted<__surface__>[1];
+    my %surface = %extracted<__surface__><parsed>;
     my %by-id;
     for @declarations -> %declaration {
         my $id = %declaration<id>;
@@ -455,7 +455,7 @@ multi sub MAIN(Str:D :$output = 'docs/_build/api.json',
         my $parent = %symbol<parent> // '';
         include(%by-id{$parent}) if $parent.chars && !(%public{$parent}:exists) && (%by-id{$parent}:exists);
     }
-    my %catalogue = %extracted{$catalogue-guide}[1];
+    my %catalogue = %extracted{$catalogue-guide}<parsed>;
     %public<LibTmux::Catalogue><doc><body> ~= "\n\n" ~ %catalogue<guide>;
     %public<LibTmux::Catalogue><doc><_nativeLinks>.append(|%catalogue<guideLinks>);
     my $dirty = so command('git', 'status', '--porcelain', '--', |@inputs).chars;

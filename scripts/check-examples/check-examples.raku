@@ -31,7 +31,7 @@ sub check-snippets(Str:D $document, Str:D $marker, Str:D $opening,
 #| then, unless `--check-source` is given, run every example against the tmux
 #| named by LIBTMUX_TEST_TMUX. An example that leaves a socket directory or a
 #| process behind fails.
-sub MAIN(Bool :$check-source = False, Int:D :$jobs = ($*KERNEL.cpu-cores max 1 min 4)) {
+sub MAIN(Bool :$check-source = False, Int:D :$jobs = (($*KERNEL.cpu-cores max 1) min 4)) {
     my $snippets = check-snippets('README.md', '<!-- runs: ',
         " -->\n\n```raku\n", "```raku\n", "```\n")
         + check-snippets('lib/LibTmux.rakumod', '=comment runs: ',
@@ -66,7 +66,7 @@ sub MAIN(Bool :$check-source = False, Int:D :$jobs = ($*KERNEL.cpu-cores max 1 m
     my $temporary = private-directory('libtmux-raku-examples');
     LEAVE remove-tree($temporary) if $temporary.defined && $temporary.e;
     my $base-path = %*ENV<PATH> // '/usr/bin:/bin';
-    my $workers = $jobs max 1 min @examples.elems;
+    my $workers = ($jobs max 1) min @examples.elems;
     my $queue = Channel.new;
     $queue.send($_) for @examples;
     $queue.send(Any) for ^$workers;
@@ -91,19 +91,26 @@ sub MAIN(Bool :$check-source = False, Int:D :$jobs = ($*KERNEL.cpu-cores max 1 m
                 my $output = $process.out.slurp(:close);
                 my $left-socket = $isolated.dir.first(*.basename.starts-with('libtmux-owned-')).defined;
                 my @leftover = processes-naming($isolated.Str);
-                $lock.protect({ %results{$example.Str} = ($name, $process.exitcode, $output, $left-socket, @leftover) });
+                $lock.protect({
+                    %results{$example.Str} = %(
+                        :$name, exitcode => $process.exitcode, :$output,
+                        :$left-socket, leftover => @leftover.List,
+                    );
+                });
             }
         }
     };
 
     for @examples -> $example {
-        my ($name, $exitcode, $output, $left-socket, @leftover) = %results{$example.Str};
-        die "Example failed: {$example.basename}" unless $exitcode == 0;
+        my %result = %results{$example.Str};
+        my $name = %result<name>;
+        die "Example failed: {$example.basename}" unless %result<exitcode> == 0;
         die "Example output did not match the documented result: $name"
-            if (%expected{$name}:exists) && !%expected{$name}.first(* eq $output).defined;
-        die "Example left an owned socket directory: $name" if $left-socket;
-        die "Example left a process running: $name (pid {@leftover.join(', ')})" if @leftover;
-        print $output;
+            if (%expected{$name}:exists) && !%expected{$name}.first(* eq %result<output>).defined;
+        die "Example left an owned socket directory: $name" if %result<left-socket>;
+        die "Example left a process running: $name (pid {%result<leftover>.join(', ')})"
+            if %result<leftover>.elems;
+        print %result<output>;
     }
     say "PASS: {@examples.elems} executable examples";
 }

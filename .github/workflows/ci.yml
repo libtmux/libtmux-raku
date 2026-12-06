@@ -75,6 +75,7 @@ jobs:
         with:
           raku-version: ${{ steps.compiler.outputs.version }}
           profile: deps
+          cache-precomp: 'true'
       - name: Check the declared compiler
         if: steps.scope.outputs.run_ci == 'true'
         run: raku scripts/check-tool-versions/check-tool-versions.raku
@@ -211,6 +212,9 @@ jobs:
         env:
           TMUX_BINARY: ${{ steps.tmux.outputs.binary }}
         run: '"$TMUX_BINARY" -V | grep --line-regexp --fixed-strings "tmux $TMUX_VERSION"'
+      - name: Warm precompilation store
+        run: |
+          /usr/bin/time -f 'whole command: %e s' raku -I. -It/lib -c t/lib/Test/LibTmux/Fixture.rakumod
       - name: Required live contracts
         env:
           LIBTMUX_TEST_TMUX: ${{ steps.tmux.outputs.binary }}
