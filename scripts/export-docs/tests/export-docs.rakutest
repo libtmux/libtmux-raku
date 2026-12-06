@@ -82,10 +82,10 @@ wraps onto a second line.
 =end pod
 RAKU
 
-my $bracket-1 = $directory.add('Bracket1.rakumod');
-$bracket-1.spurt("use v6.d;\nunit module Example;\n#| See L<x]y|Example::Surface>.\nclass Surface is export \{ }\n");
-my $bracket-2 = $directory.add('Bracket2.rakumod');
-$bracket-2.spurt("use v6.d;\nunit module Example;\n#| See L<x]y|Missing>.\nclass Surface is export \{ }\n");
+my $bracket-one = $directory.add('Bracket1.rakumod');
+$bracket-one.spurt("use v6.d;\nunit module Example;\n#| See L<x]y|Example::Surface>.\nclass Surface is export \{ }\n");
+my $bracket-two = $directory.add('Bracket2.rakumod');
+$bracket-two.spurt("use v6.d;\nunit module Example;\n#| See L<x]y|Missing>.\nclass Surface is export \{ }\n");
 
 my $nested-file = $directory.add('Nested.rakumod');
 $nested-file.spurt(q:to/RAKU/);
@@ -117,8 +117,8 @@ $doc-invalid.spurt(to-json(%(symbols => [])));
 
 my @batch1 =
     %(key => 'example', flag => "--unit=$example-file"),
-    %(key => 'bracket-1', flag => "--unit=$bracket-1"),
-    %(key => 'bracket-2', flag => "--unit=$bracket-2"),
+    %(key => 'bracket-1', flag => "--unit=$bracket-one"),
+    %(key => 'bracket-2', flag => "--unit=$bracket-two"),
     %(key => 'nested', flag => "--unit=$nested-file"),
     %(key => 'doc-ok', flag => "--require-documented=$doc-ok"),
     %(key => 'doc-missing', flag => "--require-documented=$doc-missing"),
