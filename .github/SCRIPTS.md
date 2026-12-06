@@ -75,3 +75,5 @@ compiler is that release, so the `sed` line carries no checks.
 `ci.yml` job `required` uses `actions/github-script` on `ubuntu-slim` instead
 of checking out the repository, installing Rakudo, and installing `JSON::Fast`
 to run a Raku aggregator script (which took 26 s in CI run 46847172878).
+
+<!-- path-filter verification -->
