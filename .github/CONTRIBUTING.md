@@ -114,7 +114,7 @@ verifies their source and executable versions. See the
 | Setting | Owner and meaning | Failure behavior |
 | --- | --- | --- |
 | `LIBTMUX_TEST_TMUX` | Live fixtures and the example runner select one explicit tmux executable. | Missing, relative or nonexecutable paths fail before fixture setup; no PATH fallback or skipped live tests. |
-| `TMUX_VERSION` | CI builds the policy commit with the shared `build-tmux` action and compares the reported version. | A reported-version mismatch fails the lane. |
+| `TMUX_VERSION` | CI builds the policy commit with [libtmux/setup-tmux](https://github.com/libtmux/setup-tmux) and compares the reported version. | A reported-version mismatch fails the lane. |
 
 `LIBTMUX_TEST_TMUX` is test-only. It does not change the production
 `Server.new` executable default or select a borrowed socket. Each fixture owns
@@ -123,6 +123,14 @@ its temporary directory and explicit socket and clears inherited `TMUX`,
 
 ```console
 $ mise exec -- prove6 -I. -It/lib xt/live
+```
+
+To install specific tmux versions (`3.0a`-`3.8`, `preview`, or git refs)
+locally for matrix testing with mise, use
+[libtmux/mise-tmux](https://github.com/libtmux/mise-tmux) (`v0.1.0`):
+
+```console
+$ mise use vfox:libtmux/mise-tmux@3.8
 ```
 
 The ordinary `t/` suite contains pure tests; `xt/live/` is an explicit outer
