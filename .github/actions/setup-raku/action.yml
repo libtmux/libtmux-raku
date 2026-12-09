@@ -1,0 +1,63 @@
+name: Setup Raku
+description: Install the pinned Rakudo compiler and cache zef dependencies and workspace precompiles
+
+inputs:
+  raku-version:
+    description: Exact Rakudo release version
+    required: true
+  profile:
+    description: Dependency profile to install and cache (none, deps, test, quality, publish)
+    required: false
+    default: deps
+  cache-precomp:
+    description: Whether to cache workspace .precomp keyed on compiler, metadata, lib/, and resources/
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: Raku/setup-raku@8602b3572876ee7a5e304837c3183cf913a78f47 # v1.15.0
+      with:
+        raku-version: ${{ inputs.raku-version }}
+
+    - name: Expose user zef binaries on PATH
+      shell: bash
+      run: printf '%s\n' "$HOME/.raku/bin" >> "$GITHUB_PATH"
+
+    - name: Cache zef installation store
+      id: zef-cache
+      if: inputs.profile != 'none'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.raku
+        key: raku-zef-${{ runner.os }}-${{ runner.arch }}-${{ inputs.raku-version }}-${{ inputs.profile }}-${{ hashFiles('.tool-versions', 'META6.json', '.github/actions/setup-raku/action.yml') }}
+
+    - name: Install declared dependencies
+      if: inputs.profile != 'none' && steps.zef-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: zef install --/test --install-to="inst#$HOME/.raku" --deps-only .
+
+    - name: Install test dependencies
+      if: inputs.profile == 'test' && steps.zef-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: zef install --/test --install-to="inst#$HOME/.raku" App::Prove6
+
+    - name: Install quality dependencies
+      if: inputs.profile == 'quality' && steps.zef-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: zef install --/test --install-to="inst#$HOME/.raku" Test::META App::Prove6
+
+    - name: Install publishing dependencies
+      if: inputs.profile == 'publish' && steps.zef-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: zef install --/test --install-to="inst#$HOME/.raku" 'fez:ver<100.0.2>:auth<zef:tony-o>'
+
+    - name: Cache workspace precompilation store
+      if: inputs.cache-precomp == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .precomp
+          t/lib/.precomp
+        key: raku-precomp-${{ runner.os }}-${{ runner.arch }}-${{ inputs.raku-version }}-${{ inputs.profile }}-${{ hashFiles('.tool-versions', 'META6.json', 'lib/**', 'resources/**', 't/lib/**') }}

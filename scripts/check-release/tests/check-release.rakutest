@@ -42,6 +42,17 @@ isnt $status, 0, 'an authority outside the publishing account is rejected';
 like $err, /'Release authority must be zef:libtmux'/, 'authority failure identifies the setup required';
 
 %meta<auth> = 'zef:libtmux';
+%meta<version> = '0.0.2-alpha.1';
+$metadata.spurt(to-json(%meta));
+($status, $out, $err) = check('v0.0.2-alpha.1');
+is $status, 0, 'a matching prerelease tag is accepted';
+is $out.trim, '0.0.2-alpha.1', 'the prerelease package version is returned';
+
+%meta<version> = '0.0.2-alpha.0';
+$metadata.spurt(to-json(%meta));
+($status, $out, $err) = check('v0.0.2-alpha.0');
+isnt $status, 0, 'a zero-indexed prerelease suffix is rejected';
+
 %meta<version> = '../0.0.1';
 $metadata.spurt(to-json(%meta));
 ($status, $out, $err) = check("v{%meta<version>}");

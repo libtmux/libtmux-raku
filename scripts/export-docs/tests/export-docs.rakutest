@@ -5,10 +5,40 @@ use JSON::Fast;
 # Outer: the native exporter starts an isolated compiler for trusted fixture source.
 my $directory = $*TMPDIR.add("libtmux-rakudoc-$*PID-{1_000_000.rand.Int}");
 $directory.mkdir;
-my $file = $directory.add('Example.rakumod');
-my $links = $directory.add('links.json');
-LEAVE { .unlink for ($file, $links).grep(*.e); $directory.rmdir if $directory.e }
-$file.spurt(q:to/RAKU/);
+LEAVE { .unlink for $directory.dir.grep(*.f); $directory.rmdir if $directory.d }
+
+sub run-batch(@tasks, Int:D :$jobs = (($*KERNEL.cpu-cores max 1) min 4) --> Hash:D) {
+    my $workers = ($jobs max 1) min @tasks.elems;
+    my $queue = Channel.new;
+    $queue.send($_) for @tasks;
+    $queue.send(Any) for ^$workers;
+    my %results;
+    my $lock = Lock.new;
+    await (1 .. $workers).map: {
+        start {
+            while (my $task = $queue.receive).defined {
+                my $process = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku',
+                    $task<flag>, :out, :err;
+                my $out = $process.out.slurp(:close);
+                my $err = $process.err.slurp(:close);
+                $lock.protect({ %results{$task<key>} = %(exitcode => $process.exitcode, :$out, :$err) });
+            }
+        }
+    };
+    %results
+}
+
+sub cached-unit(Str:D $relative) {
+    my $cache = %*ENV<LIBTMUX_EXPORT_DOCS_UNIT_CACHE> // '';
+    return Nil unless $cache.chars;
+    my $sum = run 'sha256sum', $relative, :out;
+    return Nil unless $sum.exitcode == 0;
+    my $cached = $cache.IO.add("{$sum.out.slurp(:close).words[0]}.json");
+    $cached.f ?? %(exitcode => 0, out => $cached.slurp, err => '') !! Nil
+}
+
+my $example-file = $directory.add('Example.rakumod');
+$example-file.spurt(q:to/RAKU/);
 use v6.d;
 unit module Example;
 #| A B<documented> value.
@@ -51,11 +81,60 @@ wraps onto a second line.
 =item A short item.
 =end pod
 RAKU
-my $process = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku',
-    "--unit=$file", :out;
-my $output = $process.out.slurp(:close);
-is $process.exitcode, 0, 'native compiler extraction succeeds';
-my %artifact = from-json($output);
+
+my $bracket-one = $directory.add('Bracket1.rakumod');
+$bracket-one.spurt("use v6.d;\nunit module Example;\n#| See L<x]y|Example::Surface>.\nclass Surface is export \{ }\n");
+my $bracket-two = $directory.add('Bracket2.rakumod');
+$bracket-two.spurt("use v6.d;\nunit module Example;\n#| See L<x]y|Missing>.\nclass Surface is export \{ }\n");
+
+my $nested-file = $directory.add('Nested.rakumod');
+$nested-file.spurt(q:to/RAKU/);
+use v6.d;
+unit module Example;
+#| Targets one thing.
+class Target is export {
+=begin pod
+=head1 What is on here
+
+B<Acting.> Run one of these.
+
+=item Run it: C<act>
+=end pod
+    #| Act on the target.
+    method act() { }
+}
+=begin pod
+Unit prose.
+=end pod
+RAKU
+
+my $doc-ok = $directory.add('doc-ok.json');
+$doc-ok.spurt(to-json(%(missingDocumentation => %())));
+my $doc-missing = $directory.add('doc-missing.json');
+$doc-missing.spurt(to-json(%(missingDocumentation => %('Example::Surface' => 'class Surface'))));
+my $doc-invalid = $directory.add('doc-invalid.json');
+$doc-invalid.spurt(to-json(%(symbols => [])));
+
+my @batch1 =
+    %(key => 'example', flag => "--unit=$example-file"),
+    %(key => 'bracket-1', flag => "--unit=$bracket-one"),
+    %(key => 'bracket-2', flag => "--unit=$bracket-two"),
+    %(key => 'nested', flag => "--unit=$nested-file"),
+    %(key => 'doc-ok', flag => "--require-documented=$doc-ok"),
+    %(key => 'doc-missing', flag => "--require-documented=$doc-missing"),
+    %(key => 'doc-invalid', flag => "--require-documented=$doc-invalid");
+my $server-cached = cached-unit('lib/LibTmux/Server.rakumod');
+@batch1.push(%(key => 'server', flag => '--unit=lib/LibTmux/Server.rakumod')) unless $server-cached.defined;
+my $model-cached = cached-unit('lib/LibTmux/Model.rakumod');
+@batch1.push(%(key => 'model', flag => '--unit=lib/LibTmux/Model.rakumod')) unless $model-cached.defined;
+
+my %results = run-batch(@batch1);
+%results<server> = $server-cached if $server-cached.defined;
+%results<model> = $model-cached if $model-cached.defined;
+
+my %ex = %results<example>;
+is %ex<exitcode>, 0, 'native compiler extraction succeeds';
+my %artifact = from-json(%ex<out>);
 my %symbols = %artifact<declarations>.map({ .<id> => $_ });
 ok %symbols<Example::Count>:exists, 'subset declarations are retained';
 ok %symbols<Example::State>:exists, 'enum declarations are retained';
@@ -88,7 +167,7 @@ like %artifact<guide>, / 'rakudoc:Example%3A%3ASurface' /, 'native link destinat
 is-deeply %artifact<guideLinks>, ['Example::Surface'], 'only native links supply target metadata, not C or code text';
 
 subtest 'native link resolution needs only the exported surface' => {
-    my %fixture = aliases => { Friendly => 'Example::Surface', 'Example::Renamed' => 'Example::Surface' },
+    my %ok-fixture = aliases => { Friendly => 'Example::Surface', 'Example::Renamed' => 'Example::Surface' },
         symbols => [
             { id => 'Example', name => 'Example', source => { file => 'Example.rakumod', line => 2 },
               doc => { body => %artifact<guide>, _nativeLinks => [|%artifact<guideLinks>, 'Friendly', 'Renamed'] } },
@@ -99,63 +178,46 @@ subtest 'native link resolution needs only the exported surface' => {
             { id => 'Elsewhere::Reader', name => 'Reader', source => { file => 'Other.rakumod', line => 4 },
               doc => { body => 'bare', _nativeLinks => ['Unique'] } },
         ];
-    sub check-links() {
-        $links.spurt(to-json(%fixture));
-        my $process = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku',
-            "--check-links=$links", :out, :err;
-        my $stdout = $process.out.slurp(:close);
-        my $stderr = $process.err.slurp(:close);
-        ($process.exitcode, $stderr)
-    }
-    my ($status, $error) = check-links;
-    is $status, 0, 'exact, alias, scoped, scoped alias and unique bare links resolve';
-    %fixture<symbols>[3]<doc><_nativeLinks> = ['Missing'];
-    ($status, $error) = check-links;
-    isnt $status, 0, 'unknown target fails the native check';
-    like $error, / "target 'Missing' in Elsewhere::Reader" /, 'unknown target identifies its owning declaration';
-    like $error, / 'Other.rakumod:4' /, 'unknown target includes native source context';
-    %fixture<symbols>[3]<doc><_nativeLinks> = ['Surface'];
-    %fixture<symbols>.push({ id => 'Other::Surface', name => 'Surface',
+    my %missing-fixture = from-json(to-json(%ok-fixture));
+    %missing-fixture<symbols>[3]<doc><_nativeLinks> = ['Missing'];
+    my %ambiguous-fixture = from-json(to-json(%ok-fixture));
+    %ambiguous-fixture<symbols>[3]<doc><_nativeLinks> = ['Surface'];
+    %ambiguous-fixture<symbols>.push({ id => 'Other::Surface', name => 'Surface',
         source => { file => 'Other.rakumod', line => 5 } });
-    ($status, $error) = check-links;
-    isnt $status, 0, 'ambiguous bare target fails the native check';
-    like $error, / "target 'Surface' in Elsewhere::Reader" /, 'ambiguous target requires qualification';
+
+    my $links-ok = $directory.add('links-ok.json');
+    $links-ok.spurt(to-json(%ok-fixture));
+    my $links-missing = $directory.add('links-missing.json');
+    $links-missing.spurt(to-json(%missing-fixture));
+    my $links-ambiguous = $directory.add('links-ambiguous.json');
+    $links-ambiguous.spurt(to-json(%ambiguous-fixture));
+
+    my %link-results = run-batch([
+        %(key => 'ok', flag => "--check-links=$links-ok"),
+        %(key => 'missing', flag => "--check-links=$links-missing"),
+        %(key => 'ambiguous', flag => "--check-links=$links-ambiguous"),
+    ]);
+    is %link-results<ok><exitcode>, 0, 'exact, alias, scoped, scoped alias and unique bare links resolve';
+    isnt %link-results<missing><exitcode>, 0, 'unknown target fails the native check';
+    like %link-results<missing><err>, / "target 'Missing' in Elsewhere::Reader" /,
+        'unknown target identifies its owning declaration';
+    like %link-results<missing><err>, / 'Other.rakumod:4' /, 'unknown target includes native source context';
+    isnt %link-results<ambiguous><exitcode>, 0, 'ambiguous bare target fails the native check';
+    like %link-results<ambiguous><err>, / "target 'Surface' in Elsewhere::Reader" /,
+        'ambiguous target requires qualification';
 };
 
 subtest 'unsupported native link labels cannot bypass validation or rendering' => {
-    for <Example::Surface Missing> -> $target {
-        $file.spurt("use v6.d;\nunit module Example;\n#| See L<x]y|$target>.\nclass Surface is export \{ }\n");
-        my $process = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku', "--unit=$file", :out, :err;
-        my $stdout = $process.out.slurp(:close);
-        my $stderr = $process.err.slurp(:close);
-        isnt $process.exitcode, 0, 'bracket label fails even when its target exists';
-        like $stderr, / 'Unsupported bracket in RakuDoc link label' /,
+    for <bracket-1 bracket-2> -> $key {
+        isnt %results{$key}<exitcode>, 0, 'bracket label fails even when its target exists';
+        like %results{$key}<err>, / 'Unsupported bracket in RakuDoc link label' /,
             'the adapter label limitation is explicit';
     }
 };
 subtest 'a Pod block inside a nested class documents that class, not the unit' => {
-    $file.spurt(q:to/RAKU/);
-use v6.d;
-unit module Example;
-#| Targets one thing.
-class Target is export {
-=begin pod
-=head1 What is on here
-
-B<Acting.> Run one of these.
-
-=item Run it: C<act>
-=end pod
-    #| Act on the target.
-    method act() { }
-}
-=begin pod
-Unit prose.
-=end pod
-RAKU
-    my $process = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku', "--unit=$file", :out;
-    my %unit = from-json($process.out.slurp(:close));
-    is $process.exitcode, 0, 'the fixture extracts';
+    my %nested = %results<nested>;
+    my %unit = from-json(%nested<out>);
+    is %nested<exitcode>, 0, 'the fixture extracts';
     my %target = %unit<declarations>.first({ .<id> eq 'Example::Target' })<doc>;
     like %target<body>, / ^ 'Targets one thing.' \n+ '# What is on here' \n+ '**Acting.** Run one of these.' \n+ '- Run it: `act`' /,
         'the class body keeps its declarator text, then the nested Pod';
@@ -179,10 +241,9 @@ sub public-members(@declarations, *@owners) {
         .map(*.<name>).unique.sort.List
 }
 subtest 'the Server class doc lists every public member in its capability directory' => {
-    my $unit = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku',
-        '--unit=lib/LibTmux/Server.rakumod', :out;
-    my %server = from-json($unit.out.slurp(:close));
-    is $unit.exitcode, 0, 'the Server module extracts';
+    my %res = %results<server>;
+    is %res<exitcode>, 0, 'the Server module extracts';
+    my %server = from-json(%res<out>);
     my @members = public-members(%server<declarations>, 'LibTmux::Server');
     ok @members.elems, 'the Server declares public members';
     ok directory-of(%server<guide>).lines.grep(*.starts-with('**')).elems >= 3,
@@ -192,29 +253,17 @@ subtest 'the Server class doc lists every public member in its capability direct
         'a member dropped from the directory is reported';
 };
 subtest 'an artifact that lists undocumented declarations fails the documentation gate' => {
-    my $artifact = $directory.add('artifact.json');
-    LEAVE $artifact.unlink if $artifact.e;
-    sub gate(%document) {
-        $artifact.spurt(to-json(%document));
-        my $process = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku',
-            "--require-documented=$artifact", :out, :err;
-        ($process.exitcode, $process.err.slurp(:close))
-    }
-    my ($status, $error) = gate(%(missingDocumentation => %()));
-    is $status, 0, 'an artifact with no missing documentation passes';
-    ($status, $error) = gate(%(missingDocumentation => %('Example::Surface' => 'class Surface')));
-    isnt $status, 0, 'an undocumented declaration fails';
-    like $error, /'Undocumented declarations: Example::Surface'/, 'the failure names the declaration';
-    ($status, $error) = gate(%(symbols => []));
-    isnt $status, 0, 'an artifact without the list fails';
+    is %results<doc-ok><exitcode>, 0, 'an artifact with no missing documentation passes';
+    isnt %results<doc-missing><exitcode>, 0, 'an undocumented declaration fails';
+    like %results<doc-missing><err>, /'Undocumented declarations: Example::Surface'/, 'the failure names the declaration';
+    isnt %results<doc-invalid><exitcode>, 0, 'an artifact without the list fails';
 };
 
 # Outer: compiling Model.rakumod for extraction takes about a minute.
 subtest 'each reference class doc lists every public method in its capability directory' => {
-    my $unit = run $*EXECUTABLE.Str, '-I.', 'scripts/export-docs/export-docs.raku',
-        '--unit=lib/LibTmux/Model.rakumod', :out;
-    my %model = from-json($unit.out.slurp(:close));
-    is $unit.exitcode, 0, 'the Model module extracts';
+    my %res = %results<model>;
+    is %res<exitcode>, 0, 'the Model module extracts';
+    my %model = from-json(%res<out>);
     my @declarations = %model<declarations>.List;
     for <SessionRef WindowRef PaneRef> -> $name {
         my $id = "LibTmux::Model::$name";

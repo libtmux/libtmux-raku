@@ -28,7 +28,8 @@ sub digest(IO::Path:D $file --> Str:D) {
 
 sub MAIN(Str:D $directory, Str:D $tag, Str:D $repository) {
     my $base = $directory.IO.resolve;
-    refuse "Tag must look like vX.Y.Z: $tag" unless $tag ~~ /^ v \d+ '.' \d+ '.' \d+ $/;
+    refuse "Tag must look like vX.Y.Z: $tag"
+        unless $tag ~~ /^ v \d+ '.' \d+ '.' \d+ [ '-' [ 'alpha' | 'beta' | 'rc' ] '.' <[1..9]> <[0..9]>* ]? $/;
     my @files = "LibTmux-{$tag.substr(1)}.tar.gz", 'SHA256SUMS';
     for @files -> $file {
         refuse "Missing release file: {$base.add($file)}" unless $base.add($file).f;
@@ -54,8 +55,10 @@ sub MAIN(Str:D $directory, Str:D $tag, Str:D $repository) {
     }
 
     unless $exists {
-        gh 'release', 'create', $tag, '--repo', $repository, '--verify-tag',
+        my @create = 'release', 'create', $tag, '--repo', $repository, '--verify-tag',
             '--draft', '--title', $tag, '--generate-notes';
+        @create.push('--prerelease') if $tag.contains('-');
+        gh |@create;
         %release = draft => True;
     }
     for @files -> $file {

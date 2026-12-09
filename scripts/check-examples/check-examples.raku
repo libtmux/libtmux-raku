@@ -31,7 +31,7 @@ sub check-snippets(Str:D $document, Str:D $marker, Str:D $opening,
 #| then, unless `--check-source` is given, run every example against the tmux
 #| named by LIBTMUX_TEST_TMUX. An example that leaves a socket directory or a
 #| process behind fails.
-sub MAIN(Bool :$check-source = False) {
+sub MAIN(Bool :$check-source = False, Int:D :$jobs = (($*KERNEL.cpu-cores max 1) min 4)) {
     my $snippets = check-snippets('README.md', '<!-- runs: ',
         " -->\n\n```raku\n", "```raku\n", "```\n")
         + check-snippets('lib/LibTmux.rakumod', '=comment runs: ',
@@ -65,28 +65,52 @@ sub MAIN(Bool :$check-source = False) {
 
     my $temporary = private-directory('libtmux-raku-examples');
     LEAVE remove-tree($temporary) if $temporary.defined && $temporary.e;
-    my $link = $temporary.add('tmux');
-    symlink($binary, $link.Str) or die 'Could not select the example tmux executable';
-    my %environment = %*ENV;
-    %environment<PATH> = $temporary.Str ~ ':' ~ (%environment<PATH> // '/usr/bin:/bin');
-    %environment<TMPDIR> = $temporary.Str;
-    %environment<TMUX TMUX_PANE LIBTMUX_SOCKET LIBTMUX_SOCKET_PATH RAKULIB PERL6LIB>:delete;
+    my $base-path = %*ENV<PATH> // '/usr/bin:/bin';
+    my $workers = ($jobs max 1) min @examples.elems;
+    my $queue = Channel.new;
+    $queue.send($_) for @examples;
+    $queue.send(Any) for ^$workers;
+    my %results;
+    my $lock = Lock.new;
+    await (1 .. $workers).map: {
+        start {
+            while (my $example = $queue.receive).defined {
+                my $name = $example.basename.subst(/ '.raku' $/, '');
+                my $isolated = $temporary.add($name);
+                $isolated.mkdir;
+                symlink($binary, $isolated.add('tmux').Str)
+                    or die "Could not select the example tmux executable for $name";
+                my %environment = %*ENV;
+                %environment<PATH> = $isolated.Str ~ ':' ~ $base-path;
+                %environment<TMPDIR> = $isolated.Str;
+                %environment<TMUX TMUX_PANE LIBTMUX_SOCKET LIBTMUX_SOCKET_PATH RAKULIB PERL6LIB>:delete;
+                my @arguments;
+                @arguments.push("--tmux=$binary") unless $example eq $quickstart;
+                my $process = run $*EXECUTABLE.Str, '-I.', $example.Str, |@arguments,
+                    :cwd($root), :env(%environment), :out;
+                my $output = $process.out.slurp(:close);
+                my $left-socket = $isolated.dir.first(*.basename.starts-with('libtmux-owned-')).defined;
+                my @leftover = processes-naming($isolated.Str);
+                $lock.protect({
+                    %results{$example.Str} = %(
+                        :$name, exitcode => $process.exitcode, :$output,
+                        :$left-socket, leftover => @leftover.List,
+                    );
+                });
+            }
+        }
+    };
 
     for @examples -> $example {
-        my @arguments;
-        @arguments.push("--tmux=$binary") unless $example eq $quickstart;
-        my $process = run $*EXECUTABLE.Str, '-I.', $example.Str, |@arguments,
-            :cwd($root), :env(%environment), :out;
-        my $output = $process.out.slurp(:close);
-        die "Example failed: {$example.basename}" unless $process.exitcode == 0;
-        my $name = $example.basename.subst(/ '.raku' $/, '');
+        my %result = %results{$example.Str};
+        my $name = %result<name>;
+        die "Example failed: {$example.basename}" unless %result<exitcode> == 0;
         die "Example output did not match the documented result: $name"
-            if (%expected{$name}:exists) && !%expected{$name}.first(* eq $output).defined;
-        die "Example left an owned socket directory: $name"
-            if $temporary.dir.first(*.basename.starts-with('libtmux-owned-')).defined;
-        my @leftover = processes-naming($temporary.Str);
-        die "Example left a process running: $name (pid {@leftover.join(', ')})" if @leftover;
-        print $output;
+            if (%expected{$name}:exists) && !%expected{$name}.first(* eq %result<output>).defined;
+        die "Example left an owned socket directory: $name" if %result<left-socket>;
+        die "Example left a process running: $name (pid {%result<leftover>.join(', ')})"
+            if %result<leftover>.elems;
+        print %result<output>;
     }
     say "PASS: {@examples.elems} executable examples";
 }
