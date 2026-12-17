@@ -2,8 +2,9 @@
 
 This file adds Raku, RakuDoc/Pod, and `LibTmux` conventions to
 [`libtmux/.github/WRITING.md`][org-writing], which governs voice, plain
-CommonMark, 80-column repository prose wrapping, unwrapped issue and
-pull-request paragraphs, slop removal, and commit and pull-request format.
+CommonMark, 80-column repository prose wrapping, unwrapped release notes,
+issue, pull-request, and comment bodies, slop removal, and commit and
+pull-request format.
 [CONTRIBUTING.md](CONTRIBUTING.md) owns the development workflow.
 
 Distinguish planned, implemented, tested, and published behavior. Answer
