@@ -45,7 +45,7 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'libtmux/libtmux-raku'
-    uses: libtmux/docs/.github/workflows/port-docs.yml@73f3e5c0da8d5de839f9e0be1a61a643d409e1ff
+    uses: libtmux/docs/.github/workflows/port-docs.yml@950361e9f3b33e56b2d4e884baa48fff6b56d8cc
     with:
       port: raku
       tag-prefix: ''
@@ -66,7 +66,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@73f3e5c0da8d5de839f9e0be1a61a643d409e1ff
+    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@950361e9f3b33e56b2d4e884baa48fff6b56d8cc
     with:
       path-prefix: raku/${{ matrix.version }}
       artifact: docs-raku-${{ matrix.version }}
