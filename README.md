@@ -13,7 +13,7 @@
 
 [![CI](https://github.com/libtmux/libtmux-raku/actions/workflows/ci.yml/badge.svg)](https://github.com/libtmux/libtmux-raku/actions/workflows/ci.yml)
 [![LibTmux](https://raku.land/zef:libtmux/LibTmux/badges/version)](https://raku.land/zef:libtmux/LibTmux)
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/raku/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/raku/)
 [![license](https://img.shields.io/badge/license-MIT-blue)](https://github.com/libtmux/libtmux-raku/blob/master/LICENSE)
 
 </div>
@@ -449,38 +449,38 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [language ports](https://github.com/libtmux) and
 [`tmux`](https://github.com/tmux/tmux).
 
-[api-batch]: https://libtmux.org/en/raku/latest/reference/libtmux-batch-batch/
-[api-capabilities-supports]: https://libtmux.org/en/raku/latest/reference/libtmux-capabilities-supports/
-[api-connection-events]: https://libtmux.org/en/raku/latest/reference/libtmux-control-connection-events/
-[api-operation]: https://libtmux.org/en/raku/latest/reference/libtmux-batch-operation/
-[api-options-describe]: https://libtmux.org/en/raku/latest/reference/libtmux-configuration-options-describe/
-[api-pane-capture]: https://libtmux.org/en/raku/latest/reference/libtmux-model-paneref-capture/
-[api-pane-kill]: https://libtmux.org/en/raku/latest/reference/libtmux-model-paneref-kill/
-[api-pane-resize]: https://libtmux.org/en/raku/latest/reference/libtmux-model-paneref-resize/
-[api-pane-selection-filter]: https://libtmux.org/en/raku/latest/reference/libtmux-model-paneselection-filter/
-[api-pane-selection-where]: https://libtmux.org/en/raku/latest/reference/libtmux-model-paneselection-where/
-[api-pane-send-keys]: https://libtmux.org/en/raku/latest/reference/libtmux-model-paneref-send-keys/
-[api-pane-send-text]: https://libtmux.org/en/raku/latest/reference/libtmux-model-paneref-send-text/
-[api-pane-split]: https://libtmux.org/en/raku/latest/reference/libtmux-model-paneref-split/
-[api-server-close]: https://libtmux.org/en/raku/latest/reference/libtmux-server-close/
-[api-server-explain-panes]: https://libtmux.org/en/raku/latest/reference/libtmux-server-explain-panes/
-[api-server-hooks]: https://libtmux.org/en/raku/latest/reference/libtmux-server-hooks/
-[api-server-kill-server]: https://libtmux.org/en/raku/latest/reference/libtmux-server-kill-server/
-[api-server-new]: https://libtmux.org/en/raku/latest/reference/libtmux-server-new/
-[api-server-new-session]: https://libtmux.org/en/raku/latest/reference/libtmux-server-new-session/
-[api-server-open-control]: https://libtmux.org/en/raku/latest/reference/libtmux-server-open-control/
-[api-server-open-control-async]: https://libtmux.org/en/raku/latest/reference/libtmux-server-open-control-async/
-[api-server-options]: https://libtmux.org/en/raku/latest/reference/libtmux-server-options/
-[api-server-query-panes]: https://libtmux.org/en/raku/latest/reference/libtmux-server-query-panes/
-[api-server-run-batch]: https://libtmux.org/en/raku/latest/reference/libtmux-server-run-batch/
-[api-server-start]: https://libtmux.org/en/raku/latest/reference/libtmux-server-start/
-[api-session-kill]: https://libtmux.org/en/raku/latest/reference/libtmux-model-sessionref-kill/
-[api-session-new-window]: https://libtmux.org/en/raku/latest/reference/libtmux-model-sessionref-new-window/
-[api-snapshot-capabilities]: https://libtmux.org/en/raku/latest/reference/libtmux-model-snapshot-capabilities/
-[api-window-kill]: https://libtmux.org/en/raku/latest/reference/libtmux-model-windowref-kill/
-[api-window-resize]: https://libtmux.org/en/raku/latest/reference/libtmux-model-windowref-resize/
+[api-batch]: https://libtmux.org/raku/reference/libtmux-batch-batch/
+[api-capabilities-supports]: https://libtmux.org/raku/reference/libtmux-capabilities-supports/
+[api-connection-events]: https://libtmux.org/raku/reference/libtmux-control-connection-events/
+[api-operation]: https://libtmux.org/raku/reference/libtmux-batch-operation/
+[api-options-describe]: https://libtmux.org/raku/reference/libtmux-configuration-options-describe/
+[api-pane-capture]: https://libtmux.org/raku/reference/libtmux-model-paneref-capture/
+[api-pane-kill]: https://libtmux.org/raku/reference/libtmux-model-paneref-kill/
+[api-pane-resize]: https://libtmux.org/raku/reference/libtmux-model-paneref-resize/
+[api-pane-selection-filter]: https://libtmux.org/raku/reference/libtmux-model-paneselection-filter/
+[api-pane-selection-where]: https://libtmux.org/raku/reference/libtmux-model-paneselection-where/
+[api-pane-send-keys]: https://libtmux.org/raku/reference/libtmux-model-paneref-send-keys/
+[api-pane-send-text]: https://libtmux.org/raku/reference/libtmux-model-paneref-send-text/
+[api-pane-split]: https://libtmux.org/raku/reference/libtmux-model-paneref-split/
+[api-server-close]: https://libtmux.org/raku/reference/libtmux-server-close/
+[api-server-explain-panes]: https://libtmux.org/raku/reference/libtmux-server-explain-panes/
+[api-server-hooks]: https://libtmux.org/raku/reference/libtmux-server-hooks/
+[api-server-kill-server]: https://libtmux.org/raku/reference/libtmux-server-kill-server/
+[api-server-new]: https://libtmux.org/raku/reference/libtmux-server-new/
+[api-server-new-session]: https://libtmux.org/raku/reference/libtmux-server-new-session/
+[api-server-open-control]: https://libtmux.org/raku/reference/libtmux-server-open-control/
+[api-server-open-control-async]: https://libtmux.org/raku/reference/libtmux-server-open-control-async/
+[api-server-options]: https://libtmux.org/raku/reference/libtmux-server-options/
+[api-server-query-panes]: https://libtmux.org/raku/reference/libtmux-server-query-panes/
+[api-server-run-batch]: https://libtmux.org/raku/reference/libtmux-server-run-batch/
+[api-server-start]: https://libtmux.org/raku/reference/libtmux-server-start/
+[api-session-kill]: https://libtmux.org/raku/reference/libtmux-model-sessionref-kill/
+[api-session-new-window]: https://libtmux.org/raku/reference/libtmux-model-sessionref-new-window/
+[api-snapshot-capabilities]: https://libtmux.org/raku/reference/libtmux-model-snapshot-capabilities/
+[api-window-kill]: https://libtmux.org/raku/reference/libtmux-model-windowref-kill/
+[api-window-resize]: https://libtmux.org/raku/reference/libtmux-model-windowref-resize/
 [raku-land]: https://raku.land/zef:libtmux/LibTmux
-[raku-reference]: https://libtmux.org/en/raku/latest/reference/
+[raku-reference]: https://libtmux.org/raku/reference/
 [repo-assets-readme-md]: https://github.com/libtmux/libtmux-raku/blob/master/assets/README.md
 [repo-changelog-md]: https://github.com/libtmux/libtmux-raku/blob/master/CHANGELOG.md
 [repo-docs-adr-0001-tmux-compatibility-md]: https://github.com/libtmux/libtmux-raku/blob/master/docs/adr/0001-tmux-compatibility.md
