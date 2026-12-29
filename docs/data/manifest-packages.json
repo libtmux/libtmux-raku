@@ -1,0 +1,14 @@
+{
+  "repo": "libtmux/libtmux-raku",
+  "revision": "b9f0e966ed2dac742932da75c2275bbb8e55f2b0",
+  "distributions": [
+    {
+      "name": "LibTmux",
+      "version": "0.0.1",
+      "manifest": "META6.json",
+      "repo": "libtmux/libtmux-raku",
+      "revision": "b9f0e966ed2dac742932da75c2275bbb8e55f2b0"
+    }
+  ],
+  "units": []
+}

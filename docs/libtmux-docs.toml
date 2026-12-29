@@ -1,0 +1,79 @@
+schema = 1
+
+[ports.raku]
+projectName = "libtmux-raku"
+logoLanguage = "raku"
+shortName = "Raku"
+name = "Raku"
+language = "Raku"
+packageName = "LibTmux"
+repo = "libtmux/libtmux-raku"
+checkout = "~/work/libtmux/libtmux-raku"
+worktree = "~/work/libtmux/libtmux-raku-docs-site"
+tagGrammar = "semver"
+renderer = "astro"
+generator = "Rakudo RakuAST and native RakuDoc"
+referenceKind = "model"
+installNote = "The API is experimental and may change between 0.x releases. CI qualifies Rakudo 2026.09 on Linux with tmux 3.3a and 3.8; other platforms and compiler versions are unverified. Workspace and MCP products are not published."
+
+[ports.raku.source]
+path = "lib"
+ref = "master"
+
+[ports.raku.docsDispatch]
+workflow = "docs.yml"
+
+[ports.raku.productAvailability]
+workspace = "excluded"
+mcp = "excluded"
+
+[ports.raku.registry]
+name = "Raku Land"
+url = "https://raku.land/zef:libtmux/LibTmux"
+icon = "raku-land"
+
+[[ports.raku.packages]]
+id = "core"
+name = "LibTmux"
+coordinate = "LibTmux:auth<zef:libtmux>"
+require = "LibTmux"
+
+[ports.raku.packages.source]
+path = "lib"
+ref = "master"
+
+[[ports.raku.installs]]
+label = "zef"
+target = "Terminal"
+lang = "console"
+code = "zef install 'LibTmux:auth<zef:libtmux>'"
+note = "Requires Linux, Raku 6.d and tmux 3.3a through 3.8. The authority names the Fez publisher, zef:libtmux."
+
+[[ports.raku.installs]]
+label = "zef (source)"
+target = "Terminal"
+lang = "console"
+code = '''
+git clone https://github.com/libtmux/libtmux-raku.git && \
+  cd libtmux-raku && \
+  zef install .'''
+note = "Install a checkout instead of the published distribution."
+
+[ports.raku.initProject]
+lang = "text"
+code = "Add \"LibTmux:auth<zef:libtmux>\" to the depends array of META6.json."
+
+[ports.raku.installForms.release]
+lang = "console"
+code = "zef install 'LibTmux:auth<zef:libtmux>'"
+
+[ports.raku.installForms.prerelease]
+lang = "console"
+code = "zef install 'LibTmux:ver<{version}>:auth<zef:libtmux>'"
+
+[ports.raku.installForms.git]
+lang = "console"
+code = '''
+git clone --branch {tag} --depth 1 https://github.com/libtmux/libtmux-raku.git && \
+  cd libtmux-raku && \
+  zef install .'''
