@@ -1,0 +1,121 @@
+[
+  {
+    "port": "raku",
+    "command": "run-shell",
+    "why": "Runtime.observe probes daemon identity with run-shell -C. Acquisition and capability checks share this observation path; explicit observation methods retain incidental claims, while the common identity probes are not credited to every facade.",
+    "evidence": [
+      {
+        "at": "lib/LibTmux/Engine.rakumod:283",
+        "has": [
+          "my $first = self!probe(:$cancel, :timeout-ms(self!remaining($until)));"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Engine.rakumod:285",
+        "has": [
+          "my $second = self!probe(:$cancel, :timeout-ms(self!remaining($until)));"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Engine.rakumod:247",
+        "has": [
+          "my $result = self!dispatch($command, :!check, :$cancel, :$timeout-ms);"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Engine.rakumod:245",
+        "has": [
+          "'run-shell', '-C', $marker ~ '#{version}/#{pid}/#{start_time}',"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "raku",
+    "command": "display-message",
+    "why": "Control submissions append a display-message queue barrier to verify identity and completion. Explicit observe methods retain claims; this common barrier is not each submitted command’s purpose.",
+    "evidence": [
+      {
+        "at": "lib/LibTmux/Control/Connection.rakumod:365",
+        "has": [
+          "my $barrier = Invocation.new(:argv(['display-message', '-p',"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Control/Connection.rakumod:369",
+        "has": [
+          "$wire ~= $barrier.source ~ \"\\n\";"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Control/Connection.rakumod:396",
+        "has": [
+          "else { $!queue.send($request) }"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "raku",
+    "command": "list-clients",
+    "why": "Client-target operations revalidate the captured client name, PID and creation time before dispatch; this shared identity listing is separate from the requested UI operation.",
+    "evidence": [
+      {
+        "at": "lib/LibTmux/Client.rakumod:112",
+        "has": [
+          "my @clients = $runtime.read($projection, Invocation.new(:argv(['list-clients'])),"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Client.rakumod:118",
+        "has": [
+          "unless @matching.elems == 1;"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Client.rakumod:131",
+        "has": [
+          "$runtime.execute($dispatch, :incarnation($!incarnation), :$cancel, :$deadline, :$check)"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "raku",
+    "command": "list-panes",
+    "why": "Client UI operations with a pane argument verify membership in the observed client session before dispatch.",
+    "evidence": [
+      {
+        "at": "lib/LibTmux/Client.rakumod:122",
+        "has": [
+          "'list-panes', '-s', '-t', @matching[0].value('session-id'),"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Client.rakumod:126",
+        "has": [
+          "unless @rows.first(*.value('id') eq $pane).defined;"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "raku",
+    "command": "list-windows",
+    "why": "WindowLinkRef operations validate the expected window at the retained session/index before the requested mutation.",
+    "evidence": [
+      {
+        "at": "lib/LibTmux/Model.rakumod:523",
+        "has": [
+          "Invocation.new(:argv(['list-windows', '-t', $!session-id])),"
+        ]
+      },
+      {
+        "at": "lib/LibTmux/Model.rakumod:526",
+        "has": [
+          "X::LibTmux::StaleReference.new(:message('Window link was removed or renumbered')).throw"
+        ]
+      }
+    ]
+  }
+]

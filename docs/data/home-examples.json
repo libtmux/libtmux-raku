@@ -1,0 +1,33 @@
+{
+  "lang": "raku",
+  "sourceRepository": "libtmux/libtmux-raku",
+  "sourceRevision": "9a9838047f1585c2c790b011cb708670999b7bdd",
+  "sourceTree": "8e2aec2ca4319d834066c1ef7fbea50eaa60e998",
+  "capability": "typed-graph",
+  "singleView": "This complete program owns a private tmux server and closes it with LEAVE when the program exits, including on an exception.",
+  "program": "quickstart.raku",
+  "excerpt": {
+    "startLine": 1,
+    "endLine": 14,
+    "dedent": 0,
+    "importsEndLine": 1
+  },
+  "prerequisites": "Linux, Raku 6.d with zef, and tmux 3.3a through 3.8 on PATH. The first command installs the published LibTmux distribution from Raku Land, so it needs network access to the zef ecosystem. The program starts its own private tmux server.",
+  "commands": [
+    "zef install 'LibTmux:ver<0.0.1>:auth<zef:libtmux>'",
+    "raku quickstart.raku"
+  ],
+  "expectedOutput": "editor: 2 panes\n",
+  "files": [
+    {
+      "name": "quickstart.raku",
+      "lang": "raku",
+      "code": "use LibTmux;\n\nmy $server = Server.start(:name<work>, :shell-command('exec cat'));\nLEAVE $server.close if $server.defined;\n\nmy $before = $server.snapshot;\nmy $left = $before.panes.single.ref;\nmy $right = $left.split(:horizontal, :shell-command('exec cat'));\n$left.set-title('editor');\n$right.set-title('logs');\n\nmy $after = $server.snapshot;\nmy $editor = $after.panes.filter(*.title eq 'editor').single;\nsay \"{$editor.title}: {$after.panes.elems} panes\";\n"
+    }
+  ],
+  "variants": {
+    "concise": "use LibTmux;\n\nmy $server = Server.start(:name<work>, :shell-command('exec cat'));\nLEAVE $server.close if $server.defined;\n\nmy $before = $server.snapshot;\nmy $left = $before.panes.single.ref;\nmy $right = $left.split(:horizontal, :shell-command('exec cat'));\n$left.set-title('editor');\n$right.set-title('logs');\n\nmy $after = $server.snapshot;\nmy $editor = $after.panes.filter(*.title eq 'editor').single;\nsay \"{$editor.title}: {$after.panes.elems} panes\";\n",
+    "errors": "use LibTmux;\n\nmy $server = Server.start(:name<work>, :shell-command('exec cat'));\nLEAVE $server.close if $server.defined;\n\nmy $before = $server.snapshot;\nmy $left = $before.panes.single.ref;\nmy $right = $left.split(:horizontal, :shell-command('exec cat'));\n$left.set-title('editor');\n$right.set-title('logs');\n\nmy $after = $server.snapshot;\nmy $editor = $after.panes.filter(*.title eq 'editor').single;\nsay \"{$editor.title}: {$after.panes.elems} panes\";\n",
+    "cleanup": "use LibTmux;\n\nmy $server = Server.start(:name<work>, :shell-command('exec cat'));\nLEAVE $server.close if $server.defined;\n\nmy $before = $server.snapshot;\nmy $left = $before.panes.single.ref;\nmy $right = $left.split(:horizontal, :shell-command('exec cat'));\n$left.set-title('editor');\n$right.set-title('logs');\n\nmy $after = $server.snapshot;\nmy $editor = $after.panes.filter(*.title eq 'editor').single;\nsay \"{$editor.title}: {$after.panes.elems} panes\";\n"
+  }
+}
