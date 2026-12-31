@@ -172,6 +172,44 @@ with-tmux(sub ($fixture) {
             'a bound beyond what tmux counts still reads the history';
     };
 
+    subtest 'a running program that cannot be opened is not taken for one that ended' => {
+        # The child refuses itself pidfd_open (system call 434 on every Linux architecture)
+        # with EPERM before the library loads. The words of the filter are little-endian.
+        my $script = $fixture.directory.add('refused-pidfd.raku');
+        LEAVE $script.unlink if $script.defined && $script.e;
+        $script.spurt(q:to/RAKU/);
+            use NativeCall;
+            use LibTmux;
+            use LibTmux::Exceptions;
+            sub prctl(int32, ulong, ulong, ulong, ulong --> int32) is native { * }
+            sub set-filter(int32, ulong, CArray[uint64], ulong, ulong --> int32)
+                is native is symbol('prctl') { * }
+            my $rules = CArray[uint64].new(0x20, 0x15 +| (1 +< 24) +| (434 +< 32),
+                0x06 +| (0x00050001 +< 32), 0x06 +| (0x7fff0000 +< 32));
+            my $filter = CArray[uint64].new(4, nativecast(Pointer, $rules).Int);
+            die 'The filter was not installed'
+                unless prctl(38, 1, 0, 0, 0) == 0 && set-filter(22, 2, $filter, 0, 0) == 0;
+            sub MAIN($binary, $socket) {
+                my $server = LibTmux::Server.new(:$binary, :socket-path($socket));
+                LEAVE $server.close;
+                my $program = $server.start-program(['/bin/sleep', '600']);
+                for <terminate close> -> $method {
+                    say "$method returned " ~ $program."$method"().raku;
+                    CATCH { when X::LibTmux::Command { say "$method: {.kind} {.outcome}: {.message}" } }
+                }
+            }
+            RAKU
+        my $child = run $*EXECUTABLE.Str, '-I.', $script.Str, $binary, $fixture.socket-path.Str,
+            :cwd($?FILE.IO.absolute.IO.parent(3)), :out;
+        my @said = $child.out.slurp(:close).lines;
+        is $child.exitcode, 0, 'the child ran to its end';
+        like @said[0] // '', / ^ 'terminate: process NotStarted: ' .* 'pidfd_open failed with errno 1' $ /,
+            'terminate reports the program it could not open';
+        like @said[1] // '', / ^ 'close: cleanup Indeterminate: The pane was removed, but' /,
+            'close reports the program it could not watch';
+        is-deeply panes(), $fixture-panes, 'close removed the pane all the same';
+    };
+
     subtest 'close removes what the start created and nothing else' => {
         my $program = $server.start-program(['/bin/sh', '-c', 'trap "" HUP; echo held; exec sleep 600']);
         ok eventually({ text($program.capture).contains('held') }), 'the program runs';

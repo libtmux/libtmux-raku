@@ -46,6 +46,8 @@ sub pidfd_open(int32, uint32 --> int32) is native { * }
 sub pidfd_send_signal(int32, int32, Pointer, uint32 --> int32) is native { * }
 sub poll(Pointer, size_t, int32 --> int32) is native { * }
 sub native-close(int32 --> int32) is native is symbol('close') { * }
+sub errno-location(--> Pointer[int32]) is native is symbol('__errno_location') { * }
+my constant ESRCH = 3;
 
 sub signal-number(Str:D $text --> Int:D) {
     return $text.Int if $text ~~ /^ <[0..9]>+ $/;
@@ -126,7 +128,14 @@ method !present(Runtime:D $runtime, Cancellation :$cancel = Cancellation) {
 method !pidfd(Runtime:D $runtime, $row --> Int:D) {
     my $pid = live-pid($row) or return -1;
     my $fd = pidfd_open($pid, 0);
-    return -1 if $fd < 0;
+    if $fd < 0 {
+        # Only "no such process" means the program ended. The number is read at once,
+        # on the thread that made the call.
+        my $errno = errno-location().deref;
+        return -1 if $errno == ESRCH;
+        X::LibTmux::Command.new(:kind<process>, :outcome(NotStarted), :$pid,
+            :message("The running program could not be opened: pidfd_open failed with errno $errno")).throw;
+    }
     # A pane that still names this live process proves the descriptor is not a recycled PID.
     return $fd if live-pid(self!row($runtime)) == $pid;
     native-close($fd);
@@ -196,7 +205,8 @@ method capture(Positive:D :$max-lines = 2000,
     })
 }
 
-#| Send one signal to the running program; False means it had already ended.
+#| Send one signal to the running program; False means it had already ended. A running
+#| program that cannot be opened is an X::LibTmux::Command of kind C<process>.
 method terminate(Int:D :$signal = SIGTERM --> Bool:D) is single-operation {
     invalid-argument('signal must be a signal number from 1 through 64')
         unless $signal !~~ Bool && 1 <= $signal <= 64;
@@ -219,13 +229,26 @@ method close(--> Nil) is single-operation {
     self!with-runtime(-> $runtime {
         my $row = self!row($runtime);
         if $row.defined {
-            my $fd = self!pidfd($runtime, $row);
+            my $fd = -1;
+            my $unwatched;
+            # A running program that cannot be opened still loses its pane.
+            {
+                $fd = self!pidfd($runtime, $row);
+                CATCH {
+                    when X::LibTmux::StaleReference { .rethrow }
+                    default { $unwatched = $_ }
+                }
+            }
             LEAVE native-close($fd) if $fd >= 0;
             $runtime.execute(Invocation.new(:argv(['kill-pane', '-t', $!pane-id])),
                 :incarnation($!incarnation), :!check);
             X::LibTmux::Command.new(:kind<cleanup>, :outcome(Failed),
                 :message('The pane of this program could not be removed')).throw
                 if self!row($runtime).defined;
+            X::LibTmux::Command.new(:kind<cleanup>, :outcome(Indeterminate),
+                :pid(live-pid($row)), :cause($unwatched),
+                :message('The pane was removed, but the program could not be watched to its end: '
+                    ~ $unwatched.message)).throw if $unwatched.defined;
             if $fd >= 0 {
                 # Closing the terminal hangs the program up; one that ignores that is killed.
                 my $event = PollEvent.new(:fd($fd));
@@ -299,6 +322,13 @@ no I/O. Its C<send-text> and C<send-keys> reach the program.
 B<Ending the program.> C<terminate> sends one signal, SIGTERM unless you name
 another, and returns False when the program had already ended. It does not
 wait; call C<wait> afterwards. A program may ignore the signal.
+
+C<terminate> and C<close> reach the program through a process descriptor, which
+needs Linux 5.3 and glibc 2.36 or newer. A program that runs but cannot be
+opened is never taken for one that ended: C<terminate> throws an
+X::LibTmux::Command of kind C<process> and sends nothing, and C<close> removes
+the pane and then throws one of kind C<cleanup>, because it could not watch the
+program end.
 
 =item Send a signal: C<terminate>
 

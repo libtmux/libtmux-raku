@@ -15,7 +15,7 @@ class GLOBAL::X::LibTmux is Exception {
 class GLOBAL::X::LibTmux::Command is X::LibTmux {
     #| Observed child exit status, when a child completion is available.
     has Int $.exitcode;
-    #| Failure category such as argument, spawn, exit, timeout, cancelled or cleanup.
+    #| Failure category such as argument, spawn, exit, timeout, cancelled, cleanup or process.
     has Str:D $.kind = 'exit';
     #| What is known about effects at the failure boundary.
     has Outcome:D $.outcome = Indeterminate;
