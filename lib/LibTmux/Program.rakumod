@@ -356,10 +356,13 @@ $ tmux list-sessions -f '#{m:libtmux-program-*,#{session_name}}'
 =head1 How a program is started
 
 tmux runs a pane command of two or more arguments directly, and hands a single
-argument to the default shell. A one-element program is therefore started
-through C</bin/sh> with the name as a positional parameter, so the shell reads
-no part of it. A program that cannot be executed is reported as an exit: status
-1 from tmux, or 127 from C</bin/sh> for a one-element program.
+argument to the default shell. Every program is therefore started through
+C</bin/sh>, which gets the program and its arguments as positional parameters
+and replaces itself with the program, so no shell reads any part of them.
+
+A program that cannot be executed is reported as an exit, the same for a
+program of one element and of several: status 127 when it is not found and 126
+when it is found but cannot be run. C</bin/sh> prints its message to the pane.
 
 versionadded: 0.0.2
 =end pod

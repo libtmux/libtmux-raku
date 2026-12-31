@@ -87,6 +87,19 @@ with-tmux(sub ($fixture) {
         is $program.wait(:timeout-ms(10_000)).exitcode, 3, 'a wait that starts late reports the status';
     };
 
+    subtest 'a program that cannot be executed ends one way, alone or with arguments' => {
+        my $missing = $fixture.directory.add('no-such-program').Str;
+        my $plain = $fixture.directory.add('not-executable');
+        LEAVE $plain.unlink if $plain.defined && $plain.e;
+        $plain.spurt("#!/bin/sh\n");
+        $plain.chmod(0o600);
+        is $server.run-program([$missing]).exit.exitcode, 127, 'a missing program exits 127';
+        is $server.run-program([$missing, 'x']).exit.exitcode, 127, 'and so does one with arguments';
+        is $server.run-program([$plain.Str]).exit.exitcode, 126, 'a file that cannot be run exits 126';
+        is $server.run-program([$plain.Str, 'x']).exit.exitcode, 126, 'and so does one with arguments';
+        is-deeply panes(), $fixture-panes, 'none of them left a pane';
+    };
+
     subtest 'literal arguments reach the program unchanged' => {
         my @arguments = 'a b', '$HOME', '', 'x;', '#{pane_id}', '~', '%1', '-x', "\x[e9]\x[2603]";
         my $printed = $server.run-program(

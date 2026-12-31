@@ -23,7 +23,8 @@
   `X::LibTmux::Unsupported` before anything is created. The end of a
   program's output can be missing when the program ends right after writing
   it; the exit status and signal are exact. The session is named
-  `libtmux-program-`, the PID of the caller and eight hexadecimal digits.
+  `libtmux-program-`, the PID of the caller and eight hexadecimal digits. A
+  program that cannot be executed ends with status 127 or 126.
 - Add `capabilities.json`, generated from the capability registry, with the
   `program-argv` and `program-owned` entries, both from tmux 3.6.
 

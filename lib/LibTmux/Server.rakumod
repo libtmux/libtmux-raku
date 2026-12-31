@@ -68,16 +68,16 @@ sub creation($name, $shell-command, $width, $height --> Invocation:D) {
     @argv.append('--', $shell-command) if $shell-command.defined;
     Invocation.new(:@argv)
 }
-# tmux hands a lone argument to the default shell, so sh receives the name as a parameter.
+# tmux hands a lone argument to the default shell and runs two or more directly, so sh
+# receives the program as parameters and replaces itself with it. Every program goes this
+# way: one that cannot be executed then ends with the status of sh, however long it is.
 # bash needs the option terminator before a name that starts with a hyphen; dash rejects it.
-my constant LONE-PROGRAM = 'case $1 in -*) (exec -- /bin/sh -c :) 2>/dev/null && exec -- "$@";; esac; exec "$@"';
+my constant EXEC-PROGRAM = 'case $1 in -*) (exec -- /bin/sh -c :) 2>/dev/null && exec -- "$@";; esac; exec "$@"';
 sub program-arguments(Mu $argv --> List:D) {
     invalid('A program is a nonempty list of defined strings, the first of them not empty')
         unless $argv ~~ Positional:D && $argv.elems
             && !$argv.list.first({ $_ !~~ Str:D }).defined && $argv[0].chars;
-    $argv.elems == 1
-        ?? ('/bin/sh', '-c', LONE-PROGRAM, 'sh', $argv[0].Str).List
-        !! $argv.list.map(*.Str).List
+    ('/bin/sh', '-c', EXEC-PROGRAM, 'sh', |$argv.list.map(*.Str)).List
 }
 # Remove a program after `$failure`. A removal that fails is what the caller is told.
 sub remove-after(LibTmux::Program:D $program, Exception:D $failure, Str:D $what --> Nil) {
