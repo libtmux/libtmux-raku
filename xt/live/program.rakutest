@@ -153,6 +153,25 @@ with-tmux(sub ($fixture) {
         ok $bytes.truncated, 'dropped bytes are reported';
     };
 
+    subtest 'a wrapped line is one line and is never returned in part' => {
+        my $long = 'x' x 54;
+        my $print = 'i=1; while [ $i -le 30 ]; do printf "line%02d' ~ $long ~ '\n" $i; i=$((i + 1)); done; '
+            ~ 'echo end; ' ~ shown('end');
+        my $program = $server.start-program(['/bin/sh', '-c', $print], :width(20), :height(5));
+        LEAVE $program.close;
+        $program.wait(:timeout-ms(10_000));
+        my &line = -> $number { 'line' ~ $number.fmt('%02d') ~ $long ~ "\n" };
+        my $whole = $program.capture;
+        is text($whole), (1 .. 30).map(&line).join ~ "end\n", 'the rows of a wrapped line are joined';
+        nok $whole.truncated, 'the whole history is inside the default bound';
+        # Five rows above the screen start in the middle of line 28.
+        my $newest = $program.capture(:max-lines(4));
+        is text($newest), line(29) ~ line(30) ~ "end\n", 'a line that starts above the rows read is left out';
+        ok $newest.truncated, 'the older lines are reported';
+        is text($program.capture(:max-lines(2 ** 40))), text($whole),
+            'a bound beyond what tmux counts still reads the history';
+    };
+
     subtest 'close removes what the start created and nothing else' => {
         my $program = $server.start-program(['/bin/sh', '-c', 'trap "" HUP; echo held; exec sleep 600']);
         ok eventually({ text($program.capture).contains('held') }), 'the program runs';

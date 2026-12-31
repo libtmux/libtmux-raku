@@ -29,6 +29,9 @@ subtest 'a capture keeps the newest lines and bytes' => {
     is-deeply bounded-output(Blob.new(0xff, 0x0a), 1, 2).bytes.list, (0xff, 0x0a),
         'bytes that are not UTF-8 pass through unchanged';
     is bounded-output(Blob.new, 1, 1).bytes.elems, 0, 'an empty pane is empty output';
+    my $older = bounded-output($screen, 3, 100, :older);
+    is $older.bytes.decode, "two\nthree\n", 'a first line that may start above the capture is left out';
+    ok $older.truncated, 'rows above the capture are reported even inside the line bound';
 };
 
 done-testing;

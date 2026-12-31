@@ -23,9 +23,9 @@ class Exit {
 
 #| Bytes read from the program's pane inside a line bound and a byte bound.
 class Output {
-    #| Newest screen and history bytes, before any text decoding.
+    #| Newest history and screen text as tmux renders it in UTF-8, one line for each line written.
     has Blob:D $.bytes is required;
-    #| Whether the capture dropped lines or bytes that it read from the pane.
+    #| Whether the pane held lines or bytes older than the ones in C<bytes>.
     has Bool:D $.truncated = False;
 }
 
@@ -64,13 +64,15 @@ sub program-exit(Int $status, Str $signal --> Exit) is export(:internals) {
 }
 
 #| Keep the newest lines and bytes of one capture and say whether any were dropped.
-sub bounded-output(Blob:D $captured, Positive:D $max-lines, Positive:D $max-bytes --> Output:D)
-        is export(:internals) {
+#| C<:older> says the pane holds rows above the capture, so its first line may be the end of one.
+sub bounded-output(Blob:D $captured, Positive:D $max-lines, Positive:D $max-bytes,
+                   Bool:D :$older = False --> Output:D) is export(:internals) {
     my @lines = $captured.decode('latin1').split("\n");
     # A capture pads the screen with empty lines below the last one written.
     @lines.pop while @lines && !@lines[*-1].chars;
-    my $truncated = @lines.elems > $max-lines;
-    @lines = @lines.tail($max-lines) if $truncated;
+    @lines.shift if $older && @lines;
+    my $truncated = $older || @lines.elems > $max-lines;
+    @lines = @lines.tail($max-lines) if @lines.elems > $max-lines;
     my $bytes = Blob.new((@lines.map(* ~ "\n").join).encode('latin1').list);
     if $bytes.elems > $max-bytes {
         $bytes = $bytes.subbuf($bytes.elems - $max-bytes);
@@ -166,17 +168,32 @@ method wait(Mu :$timeout-ms = Int, Cancellation :$cancel = Cancellation --> Exit
     })
 }
 
+# Rows of history the pane holds above its screen.
+method !history-rows(Runtime:D $runtime --> Int:D) {
+    my $rows = $runtime.execute(Invocation.new(:argv([
+        'list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $!pane-id ~ '}', '-F', '#{history_size}',
+    ])), :incarnation($!incarnation)).stdout.decode('utf8-c8');
+    X::LibTmux::Cardinality.new(:entity<pane>, :count(0),
+        :message('The pane of this program no longer exists')).throw
+        unless $rows ~~ /^ <[0..9]>+ "\n" $/;
+    $rows.trim.Int
+}
+
 #| Read the newest lines the pane holds; empty lines below the last written one are left out.
 method capture(Positive:D :$max-lines = 2000,
                Positive:D :$max-bytes = 1024 * 1024 --> Output:D) is single-operation {
     self!gate('capture');
-    my $result = self!with-runtime(-> $runtime {
-        # One line more than the bound shows whether older lines were dropped.
-        $runtime.execute(Invocation.new(:argv([
-            'capture-pane', '-p', '-J', '-t', $!pane-id, '-S', (-($max-lines + 1)).Str,
-        ])), :incarnation($!incarnation))
-    });
-    bounded-output($result.stdout, $max-lines, $max-bytes)
+    self!with-runtime(-> $runtime {
+        # One row more than the bound. tmux reads a start below -2**31 as no history at all.
+        my $rows = min($max-lines + 1, 2 ** 31);
+        my $captured = $runtime.execute(Invocation.new(:argv([
+            'capture-pane', '-p', '-J', '-t', $!pane-id, '-S', (-$rows).Str,
+        ])), :incarnation($!incarnation)).stdout;
+        # Rows above the capture may hold the start of its first line. The count is read
+        # afterwards, so rows a running program added in between only make this say so.
+        bounded-output($captured, $max-lines, $max-bytes,
+            :older(self!history-rows($runtime) > $rows))
+    })
 }
 
 #| Send one signal to the running program; False means it had already ended.
@@ -248,11 +265,23 @@ may be called.
 
 =item Wait for the exit status or signal: C<wait>
 
-B<Reading output.> C<capture> returns the newest lines the pane's screen and
-history hold, cut to C<:max-lines> and then to the newest C<:max-bytes>, and
-says whether it dropped any. tmux discards history beyond the C<history-limit>
-option before a capture can see it. The bytes are the rendered screen, so
-escape sequences the program wrote are not in them. The end of a program's
+B<Reading output.> C<capture> returns an Output. Its C<bytes> are the text of
+the pane's history and screen as tmux renders it, in UTF-8: one line for each
+line the program wrote, each ending in a newline, with the rows of a wrapped
+line joined and trailing spaces kept. Escape sequences the program wrote are
+not in them, and empty lines below the last written one are left out.
+
+tmux is asked for the screen and C<:max-lines> + 1 rows of history above it.
+The newest C<:max-lines> lines of that are kept, 2000 unless you say, and then
+the newest C<:max-bytes> bytes, one mebibyte unless you say. A line that wraps
+takes several rows, so long lines can leave fewer than C<:max-lines> lines. A
+line that starts above the rows read is left out, never returned in part. The
+byte bound cuts at a byte, so the output can then start inside a line or inside
+a UTF-8 sequence. C<truncated> is True when the pane held lines or bytes older
+than the ones returned. tmux discards history beyond the C<history-limit>
+option before a capture can see it.
+
+The end of a program's
 output can be missing from every capture, and from the output C<run-program>
 returns, when the program ends right after writing it: tmux stops reading a
 pane once it has collected the program. Before it stops, tmux 3.7 and newer
