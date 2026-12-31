@@ -341,6 +341,47 @@ the daemon already ran.
 complete current graph.
 =item L<Attachment|LibTmux::Attachment> is a separate terminal client owner.
 
+=head1 Run a program to its end
+
+C<Server.run-program> takes a program as a list of literal arguments, creates a
+session for it, waits for its end and returns the exit and the output.
+C<Server.start-program> returns a L<Program|LibTmux::Program> to wait on, read,
+signal and close yourself. Both need tmux 3.6 or newer, so ask the capability
+first:
+
+=comment runs: examples/run-program.raku
+
+=begin code :lang<raku>
+use v6.d;
+use LibTmux;
+
+sub MAIN(Str:D :$tmux = 'tmux') {
+    my $server = Server.start(:binary($tmux), :name<work>,
+        :shell-command('exec cat'));
+    LEAVE $server.close if $server.defined;
+
+    unless $server.capabilities.supports('program-owned') {
+        say 'This tmux is older than the program run needs';
+        return;
+    }
+    # tmux can lose what a program writes just before it ends, so it waits.
+    my $script = 'printf "%s\n" "$@"; sleep 1; exit 3';
+    my $run = $server.run-program(
+        ['/bin/sh', '-c', $script, 'sh', 'two words', '$HOME; *'],
+        :timeout-ms(30_000));
+    print $run.output.bytes.decode('utf8');
+    say 'truncated: ' ~ $run.output.truncated;
+    say 'exit status: ' ~ $run.exit.exitcode;
+}
+=end code
+
+It prints both arguments unchanged, then C<truncated: False> and
+C<exit status: 3>.
+
+=item No shell reads the arguments.
+=item The exit status and signal are exact; tmux can lose what a program writes
+just before it ends.
+
 =head1 Recover from partial completion
 
 L<Batch|LibTmux::Batch::Batch> reports each operation's completion scope and

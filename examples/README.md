@@ -30,6 +30,7 @@ Save a program under its name and run it with `raku`.
 | Choose where a query runs | [Query plan](explain-query.raku) | `explain-panes`, `:pushdown` |
 | Add a status pane | [Floating panes](floating-panes.raku) | Capability checks and a tiled fallback |
 | Watch pane output | [Watch output](watch-output.raku) | `Promise`, `Supply`, `react`, `whenever` |
+| Run a program to its end | [Run a program](run-program.raku) | Literal arguments, `Completion`, a capability check |
 | Combine the workflow | [Session workflow](session-workflow.raku) | Events, captured graphs and query plans |
 | Recover after a command fails | [Batch recovery](batch-recovery.raku) | Typed outcomes and explicit recovery |
 
@@ -108,6 +109,20 @@ It prints `hello from Raku` and `Screen capture confirmed`.
 - A deadline bounds the wait.
 - Several subscribers can share one connection.
 - Sending text and pressing Enter are separate calls.
+
+## Run a program to its end
+
+[`run-program.raku`](run-program.raku) runs `/bin/sh` with two literal
+arguments in a session of its own, waits for it and reads its output and exit
+status. It needs tmux 3.6 or newer and asks the capability first.
+
+```console
+$ raku run-program.raku
+```
+
+It prints `two words` and `$HOME; *`, then `truncated: False` and
+`exit status: 3`. On an older tmux it prints
+`This tmux is older than the program run needs`.
 
 ## Run the complete session workflow
 
