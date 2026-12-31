@@ -2384,7 +2384,8 @@
       ],
       "flags": {
         "set-option": [
-          "-p"
+          "-p",
+          "-F"
         ],
         "respawn-pane": [
           "-k"

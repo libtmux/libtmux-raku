@@ -88,6 +88,22 @@ sub collected($row --> Bool:D) {
     $row.value('dead-status').defined || $row.value('dead-signal').defined
 }
 
+# The pane option names the program's PID, and 0 once the pane has been respawned.
+my constant PROGRAM-OPTION = '@libtmux-program';
+# Whether a pane still holds what its start put there, for tmux to answer. From 3.8 tmux
+# names no process once a program has ended or closed its terminal; the option then decides.
+my constant HOLDS = '#{||:#{==:NOTED,},#{||:#{==:NOTED,#{pane_pid}},#{&&:#{==:#{pane_pid},},#{!=:NOTED,0}}}}'
+    .subst('NOTED', '#{' ~ PROGRAM-OPTION ~ '}', :g);
+
+#| Commands that tie a pane to the program running in it; a start sends them in one list with
+#| its respawn. The pane-created hook runs at any later one; it is new in 3.8, and older
+#| releases always name the process.
+sub hold-program(PaneId:D $pane --> List:D) is export(:internals) {
+    my &option = -> *@rest { Invocation.new(:argv(['set-option', '-p', |@rest])) };
+    (option('-F', '-t', $pane, PROGRAM-OPTION, '#{pane_pid}'),
+     option('-q', '-t', $pane, 'pane-created', option('-t', $pane, PROGRAM-OPTION, '0').source)).List
+}
+
 #| Captured connection settings; retaining them owns no process.
 has Endpoint:D $.endpoint is required;
 #| Captured daemon identity used to reject the handle after a replacement.
@@ -96,21 +112,12 @@ has Incarnation:D $.incarnation is required;
 has SessionId:D $.session-id is required;
 #| Pane the start created, which holds the program.
 has PaneId:D $.pane-id is required;
-#| Process ID of the program, as tmux gave it when it started the program. A handle built
-#| without one takes whatever runs in the pane for its program.
+#| Process ID of the program, as tmux gave it when it started the program.
 has Positive $.pid;
 
 method !gate(Str:D $method --> Nil) {
     # The class that declares the method is the one the registry names, also in a subclass.
     require-api(operation-capabilities($!incarnation), ::?CLASS.^name ~ '.' ~ $method);
-}
-
-# Refuse a pane that runs another program. From 3.8 tmux names no process once the pane has
-# lost its terminal, so a missing PID says nothing.
-method !same-program($pid --> Nil) {
-    X::LibTmux::StaleReference.new(
-        :message('The pane of this program now runs another program')).throw
-        if $!pid.defined && $pid.defined && $pid != $!pid;
 }
 
 method !with-runtime(&body) {
@@ -119,17 +126,35 @@ method !with-runtime(&body) {
     body($runtime)
 }
 
+# FORMAT that is true for the program's pane, and only while it holds the program.
+method !held(--> Str:D) { '#{&&:#{==:#{pane_id},' ~ $!pane-id ~ '},' ~ HOLDS ~ '}' }
+
+# One value of the program's pane, or Nil once the pane no longer exists. A pane that has
+# been respawned is refused.
+method !value(Runtime:D $runtime, Str:D $format, Cancellation :$cancel = Cancellation) {
+    # A window linked to a second session is listed twice.
+    my $said = $runtime.execute(Invocation.new(:argv([
+        'list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $!pane-id ~ '}', '-F', HOLDS ~ '/' ~ $format,
+    ])), :incarnation($!incarnation), :$cancel).stdout.decode('utf8-c8').lines[0];
+    return Nil unless $said.defined;
+    X::LibTmux::StaleReference.new(
+        :message('The pane of this program was respawned and holds another one')).throw
+        unless $said.starts-with('1/');
+    $said.substr(2)
+}
+
 # The pane's row, or Nil once the pane no longer exists.
 method !row(Runtime:D $runtime, Cancellation :$cancel = Cancellation) {
     my $projection = Projection.new(:entity<pane>,
         :fields<id dead dead-status dead-signal pid>,
         :capabilities(operation-capabilities($!incarnation)));
     my @rows = $runtime.read($projection, Invocation.new(:argv([
-        'list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $!pane-id ~ '}',
+        'list-panes', '-a', '-f', self!held,
     ])), :incarnation($!incarnation), :$cancel);
-    return Nil unless @rows;
-    self!same-program(@rows[0].value('pid'));
-    @rows[0]
+    return @rows[0] if @rows;
+    # The pane is gone, or it was respawned, which this read refuses.
+    self!value($runtime, '', :$cancel);
+    Nil
 }
 
 method !present(Runtime:D $runtime, Cancellation :$cancel = Cancellation) {
@@ -203,15 +228,10 @@ method wait(Mu :$timeout-ms = Int, Cancellation :$cancel = Cancellation --> Exit
 
 # Rows of history the program's pane holds above its screen.
 method !history-rows(Runtime:D $runtime --> Int:D) {
-    my $said = $runtime.execute(Invocation.new(:argv([
-        'list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $!pane-id ~ '}',
-        '-F', '#{pane_pid}/#{history_size}',
-    ])), :incarnation($!incarnation)).stdout.decode('utf8-c8');
-    my $match = $said ~~ /^ $<pid>=[ <[0..9]>* ] '/' $<rows>=[ <[0..9]>+ ] "\n" $/;
+    my $rows = self!value($runtime, '#{history_size}');
     X::LibTmux::Cardinality.new(:entity<pane>, :count(0),
-        :message('The pane of this program no longer exists')).throw unless $match;
-    self!same-program(~$match<pid> ?? $match<pid>.Int !! Int);
-    $match<rows>.Int
+        :message('The pane of this program no longer exists')).throw unless $rows.defined;
+    $rows.Int
 }
 
 #| Read the newest lines the pane holds; empty lines below the last written one are left out.
@@ -233,7 +253,7 @@ method capture(Positive:D :$max-lines = 2000,
 
 #| Send one signal to the running program; False means it had already ended. A running
 #| program that cannot be opened is an X::LibTmux::Command of kind C<process>, and a pane
-#| that runs another program now is an X::LibTmux::StaleReference.
+#| that was respawned is an X::LibTmux::StaleReference.
 method terminate(Int:D :$signal = SIGTERM --> Bool:D) is single-operation {
     invalid-argument('signal must be a signal number from 1 through 64')
         unless $signal !~~ Bool && 1 <= $signal <= 64;
@@ -262,7 +282,7 @@ method close(--> Nil) is single-operation {
             {
                 $fd = self!pidfd($runtime, $row);
                 CATCH {
-                    # Its daemon was replaced, its pane runs another program, or the pane is gone.
+                    # Its daemon was replaced, its pane was respawned, or the pane is gone.
                     when X::LibTmux::StaleReference | X::LibTmux::Cardinality { .rethrow }
                     default { $unwatched = $_ }
                 }
@@ -290,8 +310,8 @@ method close(--> Nil) is single-operation {
                 }
             }
         }
-        # A stopped daemon took the pane with it, and a pane that is gone or runs another
-        # program is not this program's to remove.
+        # A stopped daemon took the pane with it, and a pane that is gone or was respawned
+        # is not this program's to remove.
         CATCH { when X::LibTmux::StaleReference | X::LibTmux::Cardinality { } }
     });
     Nil
@@ -305,11 +325,15 @@ no descriptor. C<Server.start-program> creates a detached session for it and
 returns this handle, and C<Server.run-program> does the whole run in one call.
 A method that talks to tmux opens a short-lived client and closes it.
 
-C<pid> is the program's process ID. When something else has respawned the pane
-with another program, C<wait>, C<capture> and C<terminate> throw an
-X::LibTmux::StaleReference, and C<close> leaves the pane and that program
-alone. tmux 3.8 no longer names the process of a pane once its program has
-ended, so there a replacement that has ended as well is taken for the program.
+C<pid> is the program's process ID. Once something else has respawned the pane,
+with another program or with the same one, C<wait>, C<capture> and
+C<terminate> throw an X::LibTmux::StaleReference, and C<close> leaves the pane
+and what runs in it alone. That also holds after the new program has ended.
+
+To tell, a start sets the option C<@libtmux-program> on its pane and, from tmux
+3.8, a C<pane-created> hook. One case is left on tmux 3.8 and newer: when a hook
+respawns the pane, other than an C<after-> hook, that is not seen once the new
+program has ended.
 
 B<The tmux it needs.> The program run needs tmux 3.7 or newer. On an older
 daemon the Server methods create nothing, and C<wait>, C<capture>,

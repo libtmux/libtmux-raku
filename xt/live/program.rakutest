@@ -266,6 +266,48 @@ with-tmux(sub ($fixture) {
         is-deeply panes(), $fixture-panes, 'the daemon is as it was once the pane is removed by hand';
     };
 
+    subtest 'a respawned pane is left alone when tmux no longer names its process' => {
+        # From 3.8 tmux names no process once a program has ended or closed its terminal.
+        my &says = -> $program, $format {
+            $fixture.cmd('display-message', '-p', '-t', $program.pane-id, $format).trim
+        };
+        my &left-alone = -> $program, $what {
+            for 'wait', \(:timeout-ms(10_000)), 'capture', \(), 'terminate', \() -> $method, $arguments {
+                throws-like { $program."$method"(|$arguments) }, X::LibTmux::StaleReference,
+                    "$what: $method refuses the pane";
+            }
+            lives-ok { $program.close }, "$what: close does nothing";
+            my $kept = panes().first(*.ends-with(' ' ~ $program.pane-id)).defined;
+            ok $kept, "$what: the pane is still there";
+            $fixture.cmd('kill-pane', '-t', $program.pane-id) if $kept;
+        };
+        my $ended = $server.start-program(['/bin/sleep', '600']);
+        $fixture.cmd('respawn-pane', '-k', '-t', $ended.pane-id, '--', '/bin/sh', '-c', 'exit 9');
+        ok eventually({ says($ended, '#{pane_dead} #{pane_dead_status}') eq '1 9' }), 'another program ran and ended';
+        left-alone($ended, 'another program that ended');
+
+        my $again = $server.start-program(['/bin/sh', '-c', 'exit 5']);
+        is $again.wait(:timeout-ms(10_000)).exitcode, 5, 'the program ended';
+        $fixture.cmd('respawn-pane', '-k', '-t', $again.pane-id);
+        ok eventually({ says($again, '#{pane_dead} #{pane_dead_status}') eq '1 5' }), 'the same command ran again';
+        left-alone($again, 'the same command run again');
+
+        my $file = $fixture.directory.add('replacement-detached');
+        LEAVE $file.unlink if $file.defined && $file.e;
+        my $detached = $server.start-program(['/bin/sleep', '600']);
+        $fixture.cmd('respawn-pane', '-k', '-t', $detached.pane-id, '--', '/bin/sh', '-c',
+            'trap "" HUP; exec <&- >&- 2>&-; echo $$ > "$1.new"; mv "$1.new" "$1"; exec sleep 600', 'sh', $file.Str);
+        ok eventually({ $file.e }), 'another program closed its terminal';
+        my $watch = ExitWatch.new(:pid($file.slurp.trim.Int));
+        LEAVE .close with $watch;
+        ok eventually({ says($detached, '#{pane_pid}') eq '' }), 'tmux names no process'
+            if $release.at-least(parse-tmux-version('3.8'));
+        left-alone($detached, 'another program without a terminal');
+        nok $watch.wait(:timeout-ms(0)), 'and that program still runs';
+        run('kill', '-9', $watch.pid.Str) unless $watch.wait(:timeout-ms(0));
+        is-deeply panes(), $fixture-panes, 'the daemon is as it was once the panes are removed by hand';
+    };
+
     subtest 'a start that fails removes the program it had started' => {
         # This stand-in runs the respawn, which arrives inside a guarded command, and reports a failure.
         my $wrapper = $fixture.directory.add('fails-respawn');
@@ -311,6 +353,20 @@ with-tmux(sub ($fixture) {
         my $finished = await $server.run-program-async(['/bin/sh', '-c', 'exit 5']);
         is $finished.exit.exitcode, 5, 'the asynchronous run resolves to the same report';
         is-deeply panes(), $fixture-panes, 'every run left the daemon as it found it';
+    };
+
+    subtest 'a window linked to a second session still holds one program' => {
+        # tmux lists the panes of such a window once for each session.
+        my $program = $server.start-program(['/bin/sh', '-c', 'echo shown; ' ~ shown('shown')]);
+        LEAVE $program.close;
+        $fixture.cmd('link-window', '-d', '-s', $program.pane-id, '-t', $fixture-sessions[0].words[1] ~ ':');
+        is panes().grep(*.ends-with(' ' ~ $program.pane-id)).elems, 2, 'tmux lists the pane twice';
+        is $program.wait(:timeout-ms(30_000)).exitcode, 0, 'the program ended';
+        my $output;
+        lives-ok { $output = text($program.capture) }, 'its output can be read';
+        is $output, "shown\n", 'and is whole';
+        $program.close;
+        is-deeply panes(), $fixture-panes, 'close removes the pane from both sessions';
     };
 
     subtest 'a run that cannot remove its program says so' => {
