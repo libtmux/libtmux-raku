@@ -22,7 +22,8 @@
   program run needs tmux 3.6 or newer; an older daemon is refused with
   `X::LibTmux::Unsupported` before anything is created. The end of a
   program's output can be missing when the program ends right after writing
-  it; the exit status and signal are exact.
+  it; the exit status and signal are exact. The session is named
+  `libtmux-program-`, the PID of the caller and eight hexadecimal digits.
 - Add `capabilities.json`, generated from the capability registry, with the
   `program-argv` and `program-owned` entries, both from tmux 3.6.
 

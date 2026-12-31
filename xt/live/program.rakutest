@@ -210,6 +210,16 @@ with-tmux(sub ($fixture) {
         is-deeply panes(), $fixture-panes, 'close removed the pane all the same';
     };
 
+    subtest 'the session a start creates is found by its name' => {
+        my $program = $server.start-program(['/bin/sleep', '600']);
+        LEAVE $program.close;
+        my $name = $fixture.cmd('display-message', '-p', '-t', $program.pane-id, '#{session_name}').chomp;
+        like $name, / ^ 'libtmux-program-' $($*PID) '-' <xdigit> ** 8 $ /,
+            'the name is the prefix, the PID of the caller and eight digits';
+        is-deeply $fixture.cmd('list-sessions', '-f', '#{m:libtmux-program-*,#{session_name}}',
+            '-F', '#{session_name}').lines.List, ($name,), 'the documented listing finds it';
+    };
+
     subtest 'close removes what the start created and nothing else' => {
         my $program = $server.start-program(['/bin/sh', '-c', 'trap "" HUP; echo held; exec sleep 600']);
         ok eventually({ text($program.capture).contains('held') }), 'the program runs';

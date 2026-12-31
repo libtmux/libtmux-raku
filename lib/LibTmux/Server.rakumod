@@ -90,6 +90,11 @@ sub remove-after(LibTmux::Program:D $program, Exception:D $failure, Str:D $what 
         }
     }
 }
+# The name is chosen before tmux is asked, so a session whose creation reply was lost
+# can still be found: the prefix, the PID of the caller and eight random digits.
+sub program-session(--> Str:D) {
+    'libtmux-program-' ~ $*PID ~ '-' ~ (^2 ** 32).pick.fmt('%08x')
+}
 sub created(Runtime:D $runtime, Observation:D $observation, Invocation:D $command,
             Cancellation :$cancel = Cancellation, Instant :$deadline = Instant --> SessionRef:D) {
     my $result = $runtime.execute($command, :incarnation($observation.incarnation), :$cancel, :$deadline);
@@ -507,8 +512,9 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
                 :incarnation($identity), :$cancel, :$deadline)
         };
         # The pane must keep its exit status before the program can end, so a placeholder holds it.
-        my $ids = send('new-session', '-d', '-P', '-F', 'LTM1-program-#{session_id}/#{pane_id}',
-            '-x', $width.Str, '-y', $height.Str, '--', 'sleep', '2147483647').stdout.decode('utf8-c8');
+        my $ids = send('new-session', '-d', '-s', program-session(), '-P', '-F',
+            'LTM1-program-#{session_id}/#{pane_id}', '-x', $width.Str, '-y', $height.Str,
+            '--', 'sleep', '2147483647').stdout.decode('utf8-c8');
         my $match = $ids ~~ /^ 'LTM1-program-' $<session>=[ '$' <[0..9]>+ ] '/' $<pane>=[ '%' <[0..9]>+ ] "\n" $/;
         X::LibTmux::Decode.new(:schema<start-program>,
             :message('Creation did not return one session and pane identifier')).throw unless $match;
