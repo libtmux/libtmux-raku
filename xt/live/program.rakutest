@@ -384,9 +384,36 @@ with-tmux(sub ($fixture) {
         throws-like { $server.run-program(['/bin/sleep', '600'], :timeout-ms(200)) },
             X::LibTmux::Command, :kind<timeout>, :outcome(Indeterminate), 'a run deadline is reported';
         is-deeply panes(), $fixture-panes, 'a run that meets its deadline removes its session too';
+        my $cancel = Cancellation.new;
+        my $run = $server.run-program-async(['/bin/sh', '-c', 'trap "" HUP; echo held; exec sleep 600'], :$cancel);
+        my $running;
+        ok eventually({
+            $running = $fixture.cmd('list-panes', '-a', '-f', '#{m:libtmux-program-*,#{session_name}}',
+                '-F', '#{pane_id}').trim;
+            $running && $fixture.cmd('capture-pane', '-p', '-t', $running).contains('held')
+        }), 'a second run is under way';
+        my $cancelled = ExitWatch.new(:pid($fixture.cmd('display-message', '-p', '-t', $running, '#{pane_pid}').trim.Int));
+        LEAVE .close with $cancelled;
+        $cancel.cancel;
+        throws-like { await $run }, X::LibTmux::Command, :kind<cancelled>, :outcome(Indeterminate),
+            'a cancelled run is reported';
+        ok $cancelled.wait(:timeout-ms(0)), 'its program has ended';
+        is-deeply panes(), $fixture-panes, 'and its session is the only thing removed';
         my $finished = await $server.run-program-async(['/bin/sh', '-c', 'exit 5']);
         is $finished.exit.exitcode, 5, 'the asynchronous run resolves to the same report';
         is-deeply panes(), $fixture-panes, 'every run left the daemon as it found it';
+    };
+
+    subtest 'close keeps what someone else added to the session' => {
+        my $program = $server.start-program(['/bin/sleep', '600']);
+        my $beside = $fixture.cmd('split-window', '-d', '-t', $program.pane-id, '-P', '-F', '#{session_name} #{pane_id}',
+            '--', '/bin/sleep', '602').trim;
+        my $window = $fixture.cmd('new-window', '-d', '-t', $beside.words[0] ~ ':', '-P', '-F',
+            '#{session_name} #{pane_id}', '--', '/bin/sleep', '603').trim;
+        $program.close;
+        is-deeply panes(), (|$fixture-panes, $beside, $window).sort.List, 'only the pane of the program is gone';
+        $fixture.cmd('kill-session', '-t', '=' ~ $beside.words[0]);
+        is-deeply panes(), $fixture-panes, 'the daemon is as it was once the session is removed by hand';
     };
 
     subtest 'a window linked to a second session still holds one program' => {
