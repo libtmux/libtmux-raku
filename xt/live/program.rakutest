@@ -166,7 +166,7 @@ with-tmux(sub ($fixture) {
         ok $bytes.truncated, 'dropped bytes are reported';
     };
 
-    subtest 'a wrapped line is one line and is never returned in part' => {
+    subtest 'a wrapped line is one line, left out when it starts above the rows read' => {
         my $long = 'x' x 54;
         my $print = 'i=1; while [ $i -le 30 ]; do printf "line%02d' ~ $long ~ '\n" $i; i=$((i + 1)); done; '
             ~ 'echo end; ' ~ shown('end');

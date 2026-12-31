@@ -333,11 +333,14 @@ tmux is asked for the screen and C<:max-lines> + 1 rows of history above it.
 The newest C<:max-lines> lines of that are kept, 2000 unless you say, and then
 the newest C<:max-bytes> bytes, one mebibyte unless you say. A line that wraps
 takes several rows, so long lines can leave fewer than C<:max-lines> lines. A
-line that starts above the rows read is left out, never returned in part. The
-byte bound cuts at a byte, so the output can then start inside a line or inside
-a UTF-8 sequence. C<truncated> is True when the pane held lines or bytes older
-than the ones returned. tmux discards history beyond the C<history-limit>
-option before a capture can see it.
+line that starts above the rows read is left out. The byte bound cuts at a
+byte, so the output can then start inside a line or inside a UTF-8 sequence.
+C<truncated> is True when the pane held lines or bytes older than the ones
+returned.
+
+tmux discards history beyond the C<history-limit> option, row by row, before a
+capture can see it. C<truncated> does not report those rows, and the first line
+returned can be the end of a line whose start was among them.
 
 The end of a program's output can be missing from every capture, and from the
 output C<run-program> returns, when the program ends right after writing it:
