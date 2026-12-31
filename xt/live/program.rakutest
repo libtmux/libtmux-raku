@@ -231,6 +231,27 @@ with-tmux(sub ($fixture) {
         is-deeply panes(), $fixture-panes, 'every run left the daemon as it found it';
     };
 
+    subtest 'a run that cannot remove its program says so' => {
+        # This stand-in answers kill-pane, which arrives inside a guarded command, and removes nothing.
+        my $wrapper = $fixture.directory.add('keeps-panes');
+        LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
+        write-wrapper($wrapper, q:to/RAKU/, :$binary);
+            exit 0 if @*ARGS.first(*.contains('kill-pane')).defined;
+            exec-program($binary, |@*ARGS);
+            RAKU
+        my $keeps = LibTmux::Server.new(:binary($wrapper.Str),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+        LEAVE $keeps.close if $keeps.defined;
+        throws-like { $keeps.run-program(['/bin/sleep', '600'], :timeout-ms(200)) },
+            X::LibTmux::Command, :kind<cleanup>, :outcome(Indeterminate),
+            :message(/ 'met its deadline, and its program could not be removed' /),
+            'a deadline whose cleanup failed is not reported as an ended program';
+        my @left = panes().grep({ $_ eq $fixture-panes.none });
+        is @left.elems, 1, 'the pane the run could not remove is still there';
+        $fixture.cmd('kill-pane', '-t', .words[1]) for @left;
+        is-deeply panes(), $fixture-panes, 'the daemon is as it was once the pane is removed by hand';
+    };
+
     subtest 'a handle that outlives its daemon closes without harm' => {
         my $owned = LibTmux::Server.start(:$binary);
         LEAVE $owned.close if $owned.defined;

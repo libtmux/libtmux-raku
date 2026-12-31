@@ -79,6 +79,17 @@ sub program-arguments(Mu $argv --> List:D) {
         ?? ('/bin/sh', '-c', LONE-PROGRAM, 'sh', $argv[0].Str).List
         !! $argv.list.map(*.Str).List
 }
+# Remove a program after `$failure`. A removal that fails is what the caller is told.
+sub remove-after(LibTmux::Program:D $program, Exception:D $failure, Str:D $what --> Nil) {
+    $program.close;
+    CATCH {
+        default {
+            X::LibTmux::Command.new(:kind<cleanup>, :outcome(Indeterminate), :cause($failure),
+                :pid($_ ~~ X::LibTmux::Command ?? .pid !! Int),
+                :message("$what, and its program could not be removed: {.message}")).throw
+        }
+    }
+}
 sub created(Runtime:D $runtime, Observation:D $observation, Invocation:D $command,
             Cancellation :$cancel = Cancellation, Instant :$deadline = Instant --> SessionRef:D) {
     my $result = $runtime.execute($command, :incarnation($observation.incarnation), :$cancel, :$deadline);
@@ -506,7 +517,7 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
             send('set-option', '-p', '-t', $started.pane-id, 'remain-on-exit', 'on');
             send('set-option', '-p', '-t', $started.pane-id, 'remain-on-exit-format', '');
             send('respawn-pane', '-k', '-t', $started.pane-id, |$spawn, '--', |$program);
-            CATCH { default { try $started.close; .rethrow } }
+            CATCH { default { remove-after($started, $_, 'The start failed'); .rethrow } }
         }
         $started
     })
@@ -516,7 +527,8 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
 method run-program(Mu $argv, *%options --> LibTmux::Program::Completion:D) is single-operation {
     await self.run-program-async($argv, |%options)
 }
-#| Resolve to the exit and output. A timeout or cancellation ends the program first.
+#| Resolve to the exit and output. A timeout or cancellation ends the program first; a
+#| program that could not be removed is an X::LibTmux::Command of kind C<cleanup>.
 #| versionadded: 0.0.2
 method run-program-async(Mu $argv, Mu :$timeout-ms = Int, Mu :$max-lines = 2000,
                          Mu :$max-bytes = 1024 * 1024, Cancellation :$cancel = Cancellation,
@@ -534,11 +546,13 @@ method run-program-async(Mu $argv, Mu :$timeout-ms = Int, Mu :$max-lines = 2000,
                 :output($program.capture(:$max-lines, :$max-bytes)));
             CATCH {
                 default {
-                    try $program.close;
-                    # The wait left the program running; the run has now ended it.
-                    $_ ~~ X::LibTmux::Command && .kind eq any(<timeout cancelled>)
-                        ?? .clone(:outcome(Indeterminate),
-                            :message("The run met its {.kind eq 'timeout' ?? 'deadline' !! 'cancellation'}; the program was ended")).throw
+                    # A wait that stopped left the program running; the run ends it.
+                    my $met = $_ ~~ X::LibTmux::Command && .kind eq any(<timeout cancelled>)
+                        ?? "The run met its {.kind eq 'timeout' ?? 'deadline' !! 'cancellation'}"
+                        !! Str;
+                    remove-after($program, $_, $met // 'The run failed');
+                    $met.defined
+                        ?? .clone(:outcome(Indeterminate), :message("$met; the program was ended")).throw
                         !! .rethrow
                 }
             }
