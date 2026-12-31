@@ -4,6 +4,9 @@ use LibTmux::Types;
 use LibTmux::Exceptions;
 use LibTmux::Catalogue;
 use LibTmux::Capabilities;
+use LibTmux::Operations;
+use LibTmux::Server;
+use LibTmux::Program;
 
 subtest 'one ordered support policy and stable parsing' => {
     my $support = support-policy();
@@ -115,6 +118,26 @@ subtest 'literal name separators follow domain and daemon capability' => {
     like $blocked.reason, / 'name-separator-defect' /, 'refusal identifies the blocking defect';
     is LibTmux::Capabilities.new(:daemon-version<3.8-vendor>)
         .status('window-name-separators').state, Unknown, 'unknown versions remain unqualified';
+};
+
+subtest 'a published capability gates each public API it names' => {
+    my @published = catalogue().all-capabilities.grep(*.apis.elems);
+    ok @published.first(*.id eq 'program-owned').defined, 'the registry publishes the owned program';
+    my $floor = LibTmux::Capabilities.new(:daemon-version(support-policy().minimum));
+    my $below = LibTmux::Capabilities.new(:daemon-version<3.2a>);
+    for @published.map(*.apis.Slip).unique -> $api {
+        my ($class, $method) = $api.split('.');
+        ok ::($class).^can($method), "$api is a method of the library";
+        lives-ok { require-api($floor, $api) }, "$api is available at the floor";
+        throws-like { require-api($below, $api) }, X::LibTmux::Unsupported,
+            :state(NotSupported), "$api is refused below the floor";
+    }
+    throws-like { require-api($floor, 'LibTmux::Server.unlisted') }, X::LibTmux::Decode,
+        'an API that no entry names cannot pass as supported';
+    for @published -> $spec {
+        ok $spec.summary.chars, "{$spec.id} says what a caller can do";
+        ok $spec.flags.keys.all (elem) $spec.commands, "{$spec.id} names flags of its own commands";
+    }
 };
 
 subtest 'option schemas follow the declared daemon profile' => {

@@ -1734,6 +1734,26 @@ feature; refuse; since 3.7. Key table, key, repeat, note and native command sour
 
 Source: L<https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/cmd-list-keys.c>
 
+=item C<program-argv>
+
+feature; refuse; since 3.3a. A pane command of two or more arguments is executed directly, with no shell reading them.
+
+
+
+
+
+Source: L<https://github.com/tmux/tmux/blob/0b355ae8114511e1ff6359272b164f1cdf718e80/spawn.c#L425-L453>
+
+=item C<program-owned>
+
+feature; refuse; since 3.3a. A pane kept by remain-on-exit reports the exit status or signal of its program.
+
+
+
+
+
+Source: L<https://github.com/tmux/tmux/blob/0b355ae8114511e1ff6359272b164f1cdf718e80/format.c#L1773-L1803>
+
 =head2 Option types and scopes
 
 =item C<activity-action>

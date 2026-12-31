@@ -1,0 +1,34 @@
+use v6.d;
+use Test;
+use LibTmux::Exceptions;
+use LibTmux::Program :internals;
+
+subtest 'tmux names the signal by number or by name' => {
+    is program-exit(Int, '15').signal, 15, 'Linux tmux prints the number';
+    is program-exit(Int, 'TERM').signal, +SIGTERM, 'a sys_signame entry is the same signal';
+    is program-exit(Int, 'kill').signal, +SIGKILL, 'the name may be in lower case';
+    nok program-exit(Int, '15').exitcode.defined, 'a signalled program has no exit status';
+    is program-exit(7, Str).exitcode, 7, 'a normal exit keeps its status';
+    nok program-exit(7, Str).signal.defined, 'a normal exit names no signal';
+    nok program-exit(Int, Str).defined, 'a dead pane with nothing recorded is not an exit yet';
+    throws-like { program-exit(Int, 'NOSUCH') }, X::LibTmux::Decode, :field<dead-signal>,
+        'an unknown signal name is a decode failure, not a guess';
+};
+
+subtest 'a capture keeps the newest lines and bytes' => {
+    my $screen = "one\ntwo\nthree\n\n\n".encode;
+    my $whole = bounded-output($screen, 3, 100);
+    is $whole.bytes.decode, "one\ntwo\nthree\n", 'empty lines below the last written one are left out';
+    nok $whole.truncated, 'nothing was dropped';
+    my $lines = bounded-output($screen, 2, 100);
+    is $lines.bytes.decode, "two\nthree\n", 'the line bound keeps the newest lines';
+    ok $lines.truncated, 'dropped lines are reported';
+    my $bytes = bounded-output($screen, 3, 4);
+    is $bytes.bytes.decode, "ree\n", 'the byte bound keeps the newest bytes';
+    ok $bytes.truncated, 'dropped bytes are reported';
+    is-deeply bounded-output(Blob.new(0xff, 0x0a), 1, 2).bytes.list, (0xff, 0x0a),
+        'bytes that are not UTF-8 pass through unchanged';
+    is bounded-output(Blob.new, 1, 1).bytes.elems, 0, 'an empty pane is empty output';
+};
+
+done-testing;

@@ -15,6 +15,10 @@
   `batch-recovery.raku` print `Stopped the tmux server and removed its socket`
   and no longer test `/proc`; the example check now fails an example that
   leaves a tmux process behind.
+- Add `Server.start-program` and `Server.run-program`, which run a program
+  from a list of literal arguments in a session the call creates. The
+  `Program` they hand back waits for the exit status or signal, reads bounded
+  output, sends a signal and removes only what the start created.
 
 ## 0.0.1 - 2026-11-13
 

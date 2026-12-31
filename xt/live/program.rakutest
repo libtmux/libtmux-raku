@@ -1,0 +1,161 @@
+use v6.d;
+use Test;
+use LibTmux;
+use LibTmux::Exceptions;
+use Test::LibTmux::Fixture;
+use Test::LibTmux::Wrapper;
+
+# Outer: one borrowed daemon; every program runs in a session its own start creates.
+my $binary = %*ENV<LIBTMUX_TEST_TMUX> // die 'LIBTMUX_TEST_TMUX is required';
+with-tmux(-> $fixture {
+    my $server = LibTmux::Server.new(:$binary, :socket-path($fixture.socket-path.Str));
+    LEAVE $server.close if $server.defined;
+    my &panes = { $fixture.cmd('list-panes', '-a', '-F', '#{session_name} #{pane_id}').lines.sort.List };
+    my &text = -> $output { $output.bytes.decode('utf8') };
+    my sub eventually(&condition --> Bool:D) {
+        for ^200 { return True if condition(); sleep 0.05 }
+        False
+    }
+    # tmux stops reading a pane when its program ends, so a program that prints waits here
+    # until tmux holds its last line; the count ends a wait for a line that never comes.
+    my $held = "'{$fixture.binary}' -S '{$fixture.socket-path}' capture-pane -p -S - -t \"\$TMUX_PANE\"";
+    my &shown = -> $line {
+        "n=0; until $held | grep -qxF '$line' || [ \$n -gt 500 ]; do n=\$((n + 1)); done"
+    };
+    my $fixture-panes = panes();
+
+    subtest 'an exit status and a signal are reported apart' => {
+        my $exited = $server.run-program(['/bin/sh', '-c', "echo out; {shown('out')}; exit 7"]);
+        is $exited.exit.exitcode, 7, 'a normal exit reports its status';
+        nok $exited.exit.signal.defined, 'a normal exit names no signal';
+        is text($exited.output), "out\n", 'the run returns what the pane held';
+        my $signalled = $server.run-program(['/bin/sh', '-c', 'kill -TERM $$']);
+        is $signalled.exit.signal, +SIGTERM, 'a signalled program reports the signal';
+        nok $signalled.exit.exitcode.defined, 'a signalled program has no exit status';
+    };
+
+    subtest 'a program that ends at once is still observed' => {
+        my $program = $server.start-program(['/bin/sh', '-c', 'exit 3']);
+        LEAVE $program.close;
+        my $pane = $program.pane-id;
+        ok eventually({
+            $fixture.cmd('display-message', '-p', '-t', $pane, '#{pane_dead_status}').trim eq '3'
+        }), 'tmux records the end of the program before any wait starts';
+        is $program.wait(:timeout-ms(10_000)).exitcode, 3, 'a wait that starts late reports the status';
+    };
+
+    subtest 'literal arguments reach the program unchanged' => {
+        my @arguments = 'a b', '$HOME', '', 'x;', '#{pane_id}', '~', '%1', '-x', "\x[e9]\x[2603]";
+        my $printed = $server.run-program(
+            ['/bin/sh', '-c', 'printf "<%s>\n" "$@"; echo end; ' ~ shown('end'), 'sh', |@arguments]);
+        is text($printed.output), @arguments.map({ "<$_>\n" }).join ~ "end\n",
+            'a space, a dollar, an empty one and a final semicolon are data';
+        my $directory = $fixture.directory.Str;
+        my $hyphen = $fixture.directory.add('-sub');
+        my $lone = $hyphen.add('lone $HOME;');
+        my $several = $hyphen.add('several');
+        LEAVE {
+            .unlink for ($lone, $several).grep({ .defined && .e });
+            $hyphen.rmdir if $hyphen.defined && $hyphen.d;
+        }
+        $hyphen.mkdir;
+        # Without the option terminator sh would read the relative script name as options.
+        $lone.spurt("#!/bin/sh --\necho \"lone \$#\"\n{shown('lone 0')}\n");
+        $several.spurt("#!/bin/sh --\necho \"several \$1\"\n{shown('several x')}\n");
+        .chmod(0o700) for $lone, $several;
+        is text($server.run-program([$lone.Str]).output), "lone 0\n",
+            'a one-element program is named literally, with no shell reading it';
+        is text($server.run-program(['-sub/lone $HOME;'], :$directory).output), "lone 0\n",
+            'a one-element program may start with a hyphen';
+        is text($server.run-program(['-sub/several', 'x'], :$directory).output), "several x\n",
+            'tmux reads no option from a program that starts with a hyphen';
+        my $placed = $server.run-program(
+            ['/bin/sh', '-c', 'pwd; printf "%s\n" "$PROBE"; ' ~ shown('a $b')],
+            :$directory, :environment(%(PROBE => 'a $b')));
+        is text($placed.output), "$directory\na \$b\n",
+            'the directory and the environment are those of the program alone';
+        throws-like { $server.start-program([]) }, X::LibTmux::Command, :kind<argument>,
+            'an empty program is refused before any command';
+        throws-like { $server.run-program(['']) }, X::LibTmux::Command, :kind<argument>,
+            'a run reports the same refusal';
+    };
+
+    subtest 'a wait can stop, and a signal ends the program on request' => {
+        my $program = $server.start-program(['/bin/sh', '-c', 'echo ready; read line; echo "got $line"; exec sleep 600']);
+        LEAVE $program.close;
+        throws-like { $program.wait(:timeout-ms(200)) }, X::LibTmux::Command, :kind<timeout>,
+            'a wait deadline is reported';
+        $program.pane.send-text('typed');
+        $program.pane.send-keys('Enter');
+        ok eventually({ text($program.capture).contains('got typed') }),
+            'the wait left the program running, and it reads input sent to its pane';
+        ok $program.terminate, 'a running program takes the signal';
+        is $program.wait(:timeout-ms(10_000)).signal, +SIGTERM, 'the wait then reports that signal';
+        nok $program.terminate, 'a program that has ended takes no signal';
+    };
+
+    subtest 'output is cut to the newest lines and bytes' => {
+        my $count = 'i=1; while [ $i -le 40 ]; do echo $i; i=$((i + 1)); done; ' ~ shown('40');
+        my $program = $server.start-program(['/bin/sh', '-c', $count], :height(10));
+        LEAVE $program.close;
+        $program.wait(:timeout-ms(10_000));
+        my $whole = $program.capture;
+        is text($whole), (1 .. 40).map({ "$_\n" }).join, 'history above the screen is included';
+        nok $whole.truncated, 'a capture inside its bounds drops nothing';
+        my $lines = $program.capture(:max-lines(3));
+        is text($lines), "38\n39\n40\n", 'the line bound keeps the newest lines';
+        ok $lines.truncated, 'dropped lines are reported';
+        my $bytes = $program.capture(:max-bytes(5));
+        is text($bytes), "9\n40\n", 'the byte bound keeps the newest bytes';
+        ok $bytes.truncated, 'dropped bytes are reported';
+    };
+
+    subtest 'close removes what the start created and nothing else' => {
+        my $program = $server.start-program(['/bin/sh', '-c', 'trap "" HUP; echo held; exec sleep 600']);
+        ok eventually({ text($program.capture).contains('held') }), 'the program runs';
+        is panes().elems, $fixture-panes.elems + 1, 'the start created one pane';
+        my $pid = $fixture.cmd('display-message', '-p', '-t', $program.pane-id, '#{pane_pid}').trim.Int;
+        my $watch = ExitWatch.new(:$pid);
+        LEAVE $watch.close;
+        $program.close;
+        is-deeply panes(), $fixture-panes, 'its pane and session are gone and the earlier session is not';
+        ok $watch.wait(:timeout-ms(0)), 'a program that ignores the hangup has ended as well';
+        lives-ok { $program.close }, 'a second close does nothing';
+        throws-like { $program.wait(:timeout-ms(1_000)) }, X::LibTmux::Cardinality, :entity<pane>,
+            'a closed program has no pane to wait for';
+        throws-like { $server.run-program(['/bin/sleep', '600'], :timeout-ms(200)) },
+            X::LibTmux::Command, :kind<timeout>, :outcome(Indeterminate), 'a run deadline is reported';
+        is-deeply panes(), $fixture-panes, 'a run that meets its deadline removes its session too';
+        my $finished = await $server.run-program-async(['/bin/sh', '-c', 'exit 5']);
+        is $finished.exit.exitcode, 5, 'the asynchronous run resolves to the same report';
+        is-deeply panes(), $fixture-panes, 'every run left the daemon as it found it';
+    };
+
+    subtest 'a handle that outlives its daemon closes without harm' => {
+        my $owned = LibTmux::Server.start(:$binary);
+        LEAVE $owned.close if $owned.defined;
+        my $program = $owned.start-program(['/bin/sleep', '600']);
+        $owned.close;
+        throws-like { $program.wait(:timeout-ms(1_000)) }, X::LibTmux::StaleReference,
+            'a stopped daemon is not a running program';
+        lives-ok { $program.close }, 'there is nothing left to remove';
+    };
+
+    subtest 'a daemon below the floor is refused before anything is created' => {
+        my $wrapper = $fixture.directory.add('old-daemon');
+        LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
+        # The identity probe asks the daemon for its release; this one answers 3.2a.
+        write-wrapper($wrapper, q:to/RAKU/, :$binary);
+            exec-program($binary, |@*ARGS.map(*.subst('#{version}', '3.2a')));
+            RAKU
+        my $old = LibTmux::Server.new(:binary($wrapper.Str),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+        LEAVE $old.close if $old.defined;
+        is $old.capabilities.daemon-version, '3.2a', 'the daemon is observed below the floor';
+        throws-like { $old.start-program(['/bin/true', 'x']) }, X::LibTmux::Unsupported,
+            :feature<program-argv>, :state(NotSupported), 'the start is refused by its own capability';
+        is-deeply panes(), $fixture-panes, 'no pane was created';
+    };
+});
+
+done-testing;

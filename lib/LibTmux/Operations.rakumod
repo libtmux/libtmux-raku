@@ -4,6 +4,7 @@ unit module LibTmux::Operations;
 
 use LibTmux::Types;
 use LibTmux::Exceptions;
+use LibTmux::Catalogue;
 use LibTmux::Capabilities;
 use LibTmux::Engine;
 use LibTmux::Command;
@@ -22,6 +23,16 @@ sub literal-format(Str:D $text --> Str:D) is export {
 sub operation-capabilities(Incarnation:D $incarnation --> LibTmux::Capabilities:D) is export {
     LibTmux::Capabilities.new(:daemon-version($incarnation.daemon-version),
         :incarnation($incarnation.key))
+}
+
+#| Require every catalogue feature that names this public API, before any effect.
+sub require-api(LibTmux::Capabilities:D $capabilities, Str:D $api --> Nil) is export {
+    my @features = catalogue().all-capabilities.grep({
+        .kind eq 'feature' && .apis.first(* eq $api).defined
+    });
+    X::LibTmux::Decode.new(:schema<catalogue>,
+        :message("No capability names the API $api")).throw unless @features;
+    $capabilities.require(.id) for @features;
 }
 
 #| Validate an exact stored name before choosing a command's FORMAT policy.

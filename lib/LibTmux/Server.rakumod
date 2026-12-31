@@ -18,6 +18,7 @@ need LibTmux::Configuration;
 need LibTmux::Control::Connection;
 need LibTmux::Attachment;
 need LibTmux::Batch;
+need LibTmux::Program;
 
 sub invalid(Str:D $message --> Nil) {
     X::LibTmux::Command.new(:$message, :kind<argument>, :outcome(NotStarted)).throw
@@ -66,6 +67,17 @@ sub creation($name, $shell-command, $width, $height --> Invocation:D) {
         '-s', $literal, '-x', $width.Str, '-y', $height.Str;
     @argv.append('--', $shell-command) if $shell-command.defined;
     Invocation.new(:@argv)
+}
+# tmux hands a lone argument to the default shell, so sh receives the name as a parameter.
+# bash needs the option terminator before a name that starts with a hyphen; dash rejects it.
+my constant LONE-PROGRAM = 'case $1 in -*) (exec -- /bin/sh -c :) 2>/dev/null && exec -- "$@";; esac; exec "$@"';
+sub program-arguments(Mu $argv --> List:D) {
+    invalid('A program is a nonempty list of defined strings, the first of them not empty')
+        unless $argv ~~ Positional:D && $argv.elems
+            && !$argv.list.first({ $_ !~~ Str:D }).defined && $argv[0].chars;
+    $argv.elems == 1
+        ?? ('/bin/sh', '-c', LONE-PROGRAM, 'sh', $argv[0].Str).List
+        !! $argv.list.map(*.Str).List
 }
 sub created(Runtime:D $runtime, Observation:D $observation, Invocation:D $command,
             Cancellation :$cancel = Cancellation, Instant :$deadline = Instant --> SessionRef:D) {
@@ -457,6 +469,81 @@ method new-session(:$name!, :$shell-command = Str, :$width = 80, :$height = 24 -
     })
 }
 
+#| Start a program from literal arguments in a session this call creates; close the result.
+method start-program(Mu $argv, *%options --> LibTmux::Program:D) is single-operation {
+    await self.start-program-async($argv, |%options)
+}
+#| Resolve to the handle once the program runs; a failed start removes what it created.
+method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Map.new,
+                           Mu :$width = 80, Mu :$height = 24,
+                           Cancellation :$cancel = Cancellation --> Promise:D) is single-operation('async') {
+    my $program = program-arguments($argv);
+    invalid('Program dimensions must be positive integers')
+        unless $width ~~ Positive:D && $height ~~ Positive:D;
+    invalid('directory must be defined text when supplied')
+        unless $directory === Str || $directory ~~ Str:D;
+    invalid('environment must map names to values') unless $environment ~~ Associative:D;
+    my $spawn = spawn-arguments(:$directory, :$environment);
+    self!operation(-> $deadline {
+        my $observation = self!observation($deadline, :$cancel);
+        require-api($observation.capabilities, self.^name ~ '.start-program-async');
+        my $identity = $observation.incarnation;
+        my &send = -> *@argv {
+            $!runtime.execute(Invocation.new(:@argv, :max-bytes($!max-command-bytes)),
+                :incarnation($identity), :$cancel, :$deadline)
+        };
+        # The pane must keep its exit status before the program can end, so a placeholder holds it.
+        my $ids = send('new-session', '-d', '-P', '-F', 'LTM1-program-#{session_id}/#{pane_id}',
+            '-x', $width.Str, '-y', $height.Str, '--', 'sleep', '2147483647').stdout.decode('utf8-c8');
+        my $match = $ids ~~ /^ 'LTM1-program-' $<session>=[ '$' <[0..9]>+ ] '/' $<pane>=[ '%' <[0..9]>+ ] "\n" $/;
+        X::LibTmux::Decode.new(:schema<start-program>,
+            :message('Creation did not return one session and pane identifier')).throw unless $match;
+        my $started = LibTmux::Program.new(:endpoint($!runtime.endpoint), :incarnation($identity),
+            :session-id(~$match<session>), :pane-id(~$match<pane>));
+        {
+            send('set-option', '-p', '-t', $started.pane-id, 'remain-on-exit', 'on');
+            send('set-option', '-p', '-t', $started.pane-id, 'remain-on-exit-format', '');
+            send('respawn-pane', '-k', '-t', $started.pane-id, |$spawn, '--', |$program);
+            CATCH { default { try $started.close; .rethrow } }
+        }
+        $started
+    })
+}
+#| Run a program to its end: start it, wait, read bounded output and remove its session.
+method run-program(Mu $argv, *%options --> LibTmux::Program::Completion:D) is single-operation {
+    await self.run-program-async($argv, |%options)
+}
+#| Resolve to the exit and output. A timeout or cancellation ends the program first.
+method run-program-async(Mu $argv, Mu :$timeout-ms = Int, Mu :$max-lines = 2000,
+                         Mu :$max-bytes = 1024 * 1024, Cancellation :$cancel = Cancellation,
+                         *%start --> Promise:D) is single-operation('async') {
+    invalid('timeout-ms must be a positive integer when supplied')
+        unless $timeout-ms === Int || $timeout-ms ~~ Positive:D;
+    invalid('Output bounds must be positive integers')
+        unless $max-lines ~~ Positive:D && $max-bytes ~~ Positive:D;
+    self.start-program-async($argv, |%start, :$cancel).then(-> $started {
+        my $program = $started.result;
+        my $completion;
+        {
+            my $exit = $program.wait(:$timeout-ms, :$cancel);
+            $completion = LibTmux::Program::Completion.new(:$exit,
+                :output($program.capture(:$max-lines, :$max-bytes)));
+            CATCH {
+                default {
+                    try $program.close;
+                    # The wait left the program running; the run has now ended it.
+                    $_ ~~ X::LibTmux::Command && .kind eq any(<timeout cancelled>)
+                        ?? .clone(:outcome(Indeterminate),
+                            :message("The run met its {.kind eq 'timeout' ?? 'deadline' !! 'cancellation'}; the program was ended")).throw
+                        !! .rethrow
+                }
+            }
+        }
+        $program.close;
+        $completion
+    })
+}
+
 #| Execute explicit tmux command syntax in the currently observed daemon.
 method command(Invocation:D $command, *%options --> Result:D) is single-operation {
     await self.command-async($command, |%options)
@@ -744,6 +831,18 @@ daemon and returns a SessionRef built from the ID tmux reports. Names are
 literal text: controls, backslash, dot and colon are refused before creation.
 
 =item Create a session: C<new-session>
+
+B<Running a program.> C<start-program> takes an executable and its literal
+arguments as a list, runs them in a detached session it creates, and returns a
+Program that the caller must close. No shell reads the list. C<run-program>
+does the whole run: it starts the program, waits for it, reads bounded output
+and removes the session, and it ends the program first when C<:timeout-ms>
+or C<:cancel> stops the run. C<:directory> and C<:environment> apply to the
+program alone; tmux takes C<PATH> from this Server's endpoint instead. A daemon
+below the declared floor is refused before anything is created.
+
+=item Start a program you own: C<start-program>, C<start-program-async>
+=item Run a program to its end: C<run-program>, C<run-program-async>
 
 B<Commands and batches.> C<command> runs one explicit tmux command, given as
 an Invocation, in the observed daemon. It adds no target and interprets no

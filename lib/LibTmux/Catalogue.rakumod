@@ -97,6 +97,12 @@ class CapabilitySpec {
     has List:D $.commands is required;
     has List:D $.blocked-by = ().List;
     has Str:D $.fallback = '';
+    #| One sentence saying what a caller can do; empty until the entry is published.
+    has Str:D $.summary = '';
+    #| Public API names that require this entry before any effect.
+    has List:D $.apis = ().List;
+    #| Single-letter flags the entry depends on, keyed by one of its commands.
+    has Map:D $.flags = Map.new;
 }
 
 #| One source-qualified option type, scope and operand range.
@@ -378,10 +384,25 @@ sub load-catalogue(--> CatalogueData:D) {
         for @versions -> $version {
             invalid("Unknown capability release $version") unless $support.profile($version).defined;
         }
+        my $commands = string-list($row<commands>, 'capability commands');
+        my $apis = string-list($row<apis> // [], 'capability APIs');
+        my $summary = ($row<summary> // '').Str;
+        invalid("Capability {%copy<id>} names APIs without a summary, or the reverse")
+            unless $apis.elems.so == $summary.chars.so;
+        invalid('Capability flags must be an object') unless ($row<flags> // {}) ~~ Hash:D;
+        my %flags;
+        for ($row<flags> // {}).kv -> $command, $letters {
+            invalid("Capability flags name an undeclared command $command")
+                unless $commands.first(* eq $command).defined;
+            %flags{$command} = string-list($letters, 'capability flags');
+            invalid("Capability flags for $command must be single letters such as -k")
+                unless %flags{$command}.elems
+                    && !%flags{$command}.first({ $_ !~~ /^ '-' <[A..Za..z]> $/ }).defined;
+        }
         @capabilities.push(CapabilitySpec.new(|%copy, :$since, :$releases,
             :fallback(($row<fallback> // '').Str),
             :blocked-by(string-list($row<blocked-by> // [], 'capability blockers')),
-            :commands(string-list($row<commands>, 'capability commands'))));
+            :$commands, :$summary, :$apis, :flags(%flags.Map)));
     }
     for @capabilities -> $spec {
         invalid('Only features may be blocked by defects')

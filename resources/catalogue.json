@@ -2354,6 +2354,62 @@
       "commands": [
         "list-keys"
       ]
+    },
+    {
+      "id": "program-argv",
+      "name": "Literal program arguments",
+      "kind": "feature",
+      "handling": "refuse",
+      "reason": "A pane command of two or more arguments is executed directly, with no shell reading them.",
+      "source": "https://github.com/tmux/tmux/blob/0b355ae8114511e1ff6359272b164f1cdf718e80/spawn.c#L425-L453",
+      "summary": "Start a program in a pane from an executable and literal arguments that no shell reads.",
+      "apis": [
+        "LibTmux::Server.start-program",
+        "LibTmux::Server.start-program-async",
+        "LibTmux::Server.run-program",
+        "LibTmux::Server.run-program-async"
+      ],
+      "commands": [
+        "respawn-pane"
+      ]
+    },
+    {
+      "id": "program-owned",
+      "name": "Owned program",
+      "kind": "feature",
+      "handling": "refuse",
+      "reason": "A pane kept by remain-on-exit reports the exit status or signal of its program.",
+      "source": "https://github.com/tmux/tmux/blob/0b355ae8114511e1ff6359272b164f1cdf718e80/format.c#L1773-L1803",
+      "summary": "Start a program in a session the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created.",
+      "apis": [
+        "LibTmux::Server.start-program",
+        "LibTmux::Server.start-program-async",
+        "LibTmux::Server.run-program",
+        "LibTmux::Server.run-program-async",
+        "LibTmux::Program.wait",
+        "LibTmux::Program.capture",
+        "LibTmux::Program.terminate",
+        "LibTmux::Program.close"
+      ],
+      "commands": [
+        "new-session",
+        "set-option",
+        "respawn-pane",
+        "list-panes",
+        "capture-pane",
+        "kill-pane"
+      ],
+      "flags": {
+        "set-option": [
+          "-p"
+        ],
+        "respawn-pane": [
+          "-k"
+        ],
+        "list-panes": [
+          "-f"
+        ]
+      }
     }
   ],
   "options": [

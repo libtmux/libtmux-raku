@@ -44,6 +44,7 @@
     "LibTmux::Client": "lib/LibTmux/Client.rakumod",
     "LibTmux::Attachment": "lib/LibTmux/Attachment.rakumod",
     "LibTmux::Batch": "lib/LibTmux/Batch.rakumod",
+    "LibTmux::Program": "lib/LibTmux/Program.rakumod",
     "LibTmux::Query::Plan": "lib/LibTmux/Query/Plan.rakumod",
     "LibTmux::Query::Execution": "lib/LibTmux/Query/Execution.rakumod"
   },
