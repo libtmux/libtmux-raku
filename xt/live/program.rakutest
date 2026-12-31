@@ -252,6 +252,23 @@ with-tmux(sub ($fixture) {
         is-deeply panes(), $fixture-panes, 'the daemon is as it was once the pane is removed by hand';
     };
 
+    subtest 'a subclass is asked for the same capability' => {
+        my class Mine is LibTmux::Server { }
+        my class Handle is LibTmux::Program { }
+        my $mine = Mine.new(:$binary, :socket-path($fixture.socket-path.Str));
+        LEAVE $mine.close if $mine.defined;
+        my $run;
+        lives-ok { $run = $mine.run-program(['/bin/sh', '-c', 'exit 3']) }, 'a Server subclass runs a program';
+        is $run.?exit.?exitcode, 3, 'and reports its exit';
+        my $program = $server.start-program(['/bin/sh', '-c', 'exit 4']);
+        LEAVE $program.close;
+        my $handle = Handle.new(:endpoint($program.endpoint), :incarnation($program.incarnation),
+            :session-id($program.session-id), :pane-id($program.pane-id));
+        my $exit;
+        lives-ok { $exit = $handle.wait(:timeout-ms(10_000)) }, 'a Program subclass waits';
+        is $exit.?exitcode, 4, 'and reads the same pane';
+    };
+
     subtest 'a handle that outlives its daemon closes without harm' => {
         my $owned = LibTmux::Server.start(:$binary);
         LEAVE $owned.close if $owned.defined;

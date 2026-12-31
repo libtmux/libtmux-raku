@@ -499,7 +499,8 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
     my $spawn = spawn-arguments(:$directory, :$environment);
     self!operation(-> $deadline {
         my $observation = self!observation($deadline, :$cancel);
-        require-api($observation.capabilities, self.^name ~ '.start-program-async');
+        # The class that declares the method is the one the registry names, also in a subclass.
+        require-api($observation.capabilities, ::?CLASS.^name ~ '.start-program-async');
         my $identity = $observation.incarnation;
         my &send = -> *@argv {
             $!runtime.execute(Invocation.new(:@argv, :max-bytes($!max-command-bytes)),

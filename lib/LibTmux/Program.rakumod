@@ -97,7 +97,8 @@ has SessionId:D $.session-id is required;
 has PaneId:D $.pane-id is required;
 
 method !gate(Str:D $method --> Nil) {
-    require-api(operation-capabilities($!incarnation), self.^name ~ '.' ~ $method);
+    # The class that declares the method is the one the registry names, also in a subclass.
+    require-api(operation-capabilities($!incarnation), ::?CLASS.^name ~ '.' ~ $method);
 }
 
 method !with-runtime(&body) {
