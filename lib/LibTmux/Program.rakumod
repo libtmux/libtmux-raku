@@ -236,6 +236,10 @@ no descriptor. C<Server.start-program> creates a detached session for it and
 returns this handle, and C<Server.run-program> does the whole run in one call.
 A method that talks to tmux opens a short-lived client and closes it.
 
+B<The tmux it needs.> The program run needs tmux 3.6 or newer. On an older
+daemon the Server methods create nothing, and C<wait>, C<capture>,
+C<terminate> and C<close> send no command; each throws X::LibTmux::Unsupported.
+
 B<Waiting for the end.> C<wait> polls the pane until tmux has recorded how the
 program ended and returns an Exit. A program that ended at once is still
 reported, because the pane is kept after its program ends. C<:timeout-ms> and
@@ -251,9 +255,10 @@ option before a capture can see it. The bytes are the rendered screen, so
 escape sequences the program wrote are not in them. The end of a program's
 output can be missing from every capture, and from the output C<run-program>
 returns, when the program ends right after writing it: tmux stops reading a
-pane once it has collected the program. This was seen on every tmux release
-tested, 3.3a through 3.8, and more often before 3.7. The exit status and signal
-are exact.
+pane once it has collected the program. Before it stops, tmux 3.7 and newer
+look for output the pane has not read yet, and 3.6 through 3.6b look only where
+the pane has a pipe open; the loss was seen on tmux 3.8 as well. The exit status
+and signal are exact.
 
 =item Read bounded output: C<capture>
 
