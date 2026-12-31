@@ -97,11 +97,12 @@ my constant HOLDS = '#{||:#{==:NOTED,},#{||:#{==:NOTED,#{pane_pid}},#{&&:#{==:#{
 
 #| Commands that tie a pane to the program running in it; a start sends them in one list with
 #| its respawn. The pane-created hook runs at any later one; it is new in 3.8, and older
-#| releases always name the process.
+#| releases always name the process. An empty pane-died hook keeps a global one off the pane.
 sub hold-program(PaneId:D $pane --> List:D) is export(:internals) {
     my &option = -> *@rest { Invocation.new(:argv(['set-option', '-p', |@rest])) };
     (option('-F', '-t', $pane, PROGRAM-OPTION, '#{pane_pid}'),
-     option('-q', '-t', $pane, 'pane-created', option('-t', $pane, PROGRAM-OPTION, '0').source)).List
+     option('-q', '-t', $pane, 'pane-created', option('-t', $pane, PROGRAM-OPTION, '0').source),
+     option('-t', $pane, 'pane-died', '')).List
 }
 
 #| Captured connection settings; retaining them owns no process.
@@ -333,9 +334,10 @@ C<terminate> throw an X::LibTmux::StaleReference, and C<close> leaves the pane
 and what runs in it alone. That also holds after the new program has ended.
 
 To tell, a start sets the option C<@libtmux-program> on its pane and, from tmux
-3.8, a C<pane-created> hook. One case is left on tmux 3.8 and newer: when a hook
-respawns the pane, other than an C<after-> hook, that is not seen once the new
-program has ended.
+3.8, a C<pane-created> hook. It also gives the pane an empty C<pane-died> hook,
+so a global C<pane-died> hook, such as one that respawns panes, does not run
+for it. One case is left on tmux 3.8 and newer: when a hook respawns the pane,
+other than an C<after-> hook, that is not seen once the new program has ended.
 
 B<The tmux it needs.> The program run needs tmux 3.7 or newer. On an older
 daemon the Server methods create nothing, and C<wait>, C<capture>,

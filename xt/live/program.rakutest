@@ -333,6 +333,15 @@ with-tmux(sub ($fixture) {
         is-deeply panes(), $fixture-panes, 'the daemon is as it was once the pane is removed by hand';
     };
 
+    subtest 'a hook that respawns panes does not reach the one of the program' => {
+        $fixture.cmd('set-hook', '-g', 'pane-died', 'set-hook -gu pane-died ; respawn-pane /bin/sh -c "exit 9"');
+        LEAVE $fixture.cmd('set-hook', '-gu', 'pane-died');
+        my $run;
+        lives-ok { $run = $server.run-program(['/bin/sh', '-c', 'exit 7'], :timeout-ms(30_000)) }, 'the run ends';
+        is $run.?exit.?exitcode, 7, 'with the exit of its own program';
+        like $fixture.cmd('show-hooks', '-gw', 'pane-died'), / 'respawn-pane' /, 'the hook is as it was';
+    };
+
     subtest 'a start that fails removes the program it had started' => {
         # This stand-in runs the respawn, which arrives inside a guarded command, and reports a failure.
         my $wrapper = $fixture.directory.add('fails-respawn');
