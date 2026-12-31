@@ -18,7 +18,9 @@
 - Add `Server.start-program` and `Server.run-program`, which run a program
   from a list of literal arguments in a session the call creates. The
   `Program` they hand back waits for the exit status or signal, reads bounded
-  output, sends a signal and removes only what the start created.
+  output, sends a signal and removes only what the start created. On tmux
+  3.3a through 3.6b the last output of a program that writes and ends at once
+  can be missing; the exit status and signal are exact.
 - Add `capabilities.json`, generated from the capability registry, with the
   `program-argv` and `program-owned` entries.
 

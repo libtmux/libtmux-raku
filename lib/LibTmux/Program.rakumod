@@ -248,9 +248,12 @@ B<Reading output.> C<capture> returns the newest lines the pane's screen and
 history hold, cut to C<:max-lines> and then to the newest C<:max-bytes>, and
 says whether it dropped any. tmux discards history beyond the C<history-limit>
 option before a capture can see it. The bytes are the rendered screen, so
-escape sequences the program wrote are not in them. tmux stops reading a pane
-once its program has ended, so output written just before the end can be
-missing from every later capture.
+escape sequences the program wrote are not in them. On tmux 3.3a through 3.6b
+the last output of a program that writes and ends at once can be missing from
+every capture, and from the output C<run-program> returns: those releases stop
+reading a pane when its program ends, without waiting for bytes still pending
+in its terminal. tmux 3.7 and later wait for them. The exit status and signal
+are exact on every release.
 
 =item Read bounded output: C<capture>
 
