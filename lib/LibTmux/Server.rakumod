@@ -843,9 +843,9 @@ does the whole run: it starts the program, waits for it, reads bounded output
 and removes the session, and it ends the program first when C<:timeout-ms>
 or C<:cancel> stops the run. C<:directory> and C<:environment> apply to the
 program alone; tmux takes C<PATH> from this Server's endpoint instead. A daemon
-below the declared floor is refused before anything is created. On tmux 3.3a
-through 3.6b the output can lack what the program wrote just before it ended;
-the Program documentation says why.
+below the declared floor is refused before anything is created. On every tmux
+release the output can lack what the program wrote just before it ended; the
+Program documentation says why.
 
 =item Start a program you own: C<start-program>, C<start-program-async>
 =item Run a program to its end: C<run-program>, C<run-program-async>
