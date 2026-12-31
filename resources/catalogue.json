@@ -2380,6 +2380,7 @@
         "respawn-pane",
         "list-panes",
         "capture-pane",
+        "if-shell",
         "kill-pane"
       ],
       "flags": {
@@ -2392,6 +2393,9 @@
         ],
         "list-panes": [
           "-f"
+        ],
+        "if-shell": [
+          "-F"
         ]
       }
     },

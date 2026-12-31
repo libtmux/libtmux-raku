@@ -288,7 +288,9 @@ method close(--> Nil) is single-operation {
                 }
             }
             LEAVE native-close($fd) if $fd >= 0;
-            $runtime.execute(Invocation.new(:argv(['kill-pane', '-t', $!pane-id])),
+            # tmux checks and removes in one step, so a pane respawned until then stays.
+            $runtime.execute(Invocation.new(:argv(['if-shell', '-F', '-t', $!pane-id, self!held,
+                Invocation.new(:argv(['kill-pane', '-t', $!pane-id])).source])),
                 :incarnation($!incarnation), :!check);
             X::LibTmux::Command.new(:kind<cleanup>, :outcome(Failed),
                 :message('The pane of this program could not be removed')).throw

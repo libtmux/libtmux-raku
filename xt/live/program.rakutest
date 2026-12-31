@@ -308,6 +308,31 @@ with-tmux(sub ($fixture) {
         is-deeply panes(), $fixture-panes, 'the daemon is as it was once the panes are removed by hand';
     };
 
+    subtest 'a pane respawned while close runs is left alone' => {
+        # This stand-in respawns the pane right before the command that would remove it.
+        my $wrapper = $fixture.directory.add('respawns-first');
+        LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
+        write-wrapper($wrapper, q:to/RAKU/, :$binary);
+            if @*ARGS.first(*.contains('kill-pane')).defined {
+                my @socket = '-S', @*ARGS[@*ARGS.first('-S', :k) + 1];
+                my $pane = run($binary, |@socket, 'list-panes', '-a', '-f', '#{m:libtmux-program-*,#{session_name}}',
+                    '-F', '#{pane_id}', :out).out.slurp(:close).trim;
+                run $binary, |@socket, 'respawn-pane', '-k', '-t', $pane, '--', '/bin/sleep', '601';
+            }
+            exec-program($binary, |@*ARGS);
+            RAKU
+        my $respawns = LibTmux::Server.new(:binary($wrapper.Str),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+        LEAVE $respawns.close if $respawns.defined;
+        my $program = $respawns.start-program(['/bin/sleep', '600']);
+        lives-ok { $program.close }, 'close does nothing';
+        my $kept = $fixture.cmd('list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $program.pane-id ~ '}',
+            '-F', '#{pane_dead} #{pane_start_command}').trim;
+        is $kept, '0 /bin/sleep 601', 'the other program still runs';
+        $fixture.cmd('kill-pane', '-t', $program.pane-id) if $kept;
+        is-deeply panes(), $fixture-panes, 'the daemon is as it was once the pane is removed by hand';
+    };
+
     subtest 'a start that fails removes the program it had started' => {
         # This stand-in runs the respawn, which arrives inside a guarded command, and reports a failure.
         my $wrapper = $fixture.directory.add('fails-respawn');

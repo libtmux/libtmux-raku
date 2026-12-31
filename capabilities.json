@@ -38,6 +38,12 @@
           "command": "capture-pane"
         },
         {
+          "command": "if-shell",
+          "flags": [
+            "-F"
+          ]
+        },
+        {
           "command": "kill-pane"
         }
       ],
