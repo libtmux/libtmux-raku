@@ -223,6 +223,65 @@ with-tmux(sub ($fixture) {
         is-deeply panes(), $fixture-panes, 'close removed the pane all the same';
     };
 
+    subtest 'a live program that closed its terminal is not taken for one that ended' => {
+        my $file = $fixture.directory.add('detached-pid');
+        LEAVE $file.unlink if $file.defined && $file.e;
+        my @detached = '/bin/sh', '-c', 'trap "" HUP; exec <&- >&- 2>&-; echo $$ > "$1.new"; '
+            ~ 'mv "$1.new" "$1"; exec sleep 600', 'sh', $file.Str;
+        my &detach = {
+            my $program = $server.start-program(@detached);
+            ok eventually({ $file.e }), 'the program closed its terminal';
+            is $program.pid, $file.slurp.trim.Int, 'the handle names its process';
+            $file.unlink;
+            # From 3.8 tmux names no process once it has seen the terminal close.
+            ok eventually({
+                $fixture.cmd('display-message', '-p', '-t', $program.pane-id, '#{pane_pid}').trim eq ''
+            }), 'tmux no longer names it' if $release.at-least(parse-tmux-version('3.8'));
+            $program
+        };
+        my $signalled = detach();
+        LEAVE .close with $signalled;
+        ok $signalled.terminate, 'terminate reaches it';
+        is $signalled.wait(:timeout-ms(10_000)).signal, +SIGTERM, 'and the signal ended it';
+        my $closed = detach();
+        my $watch = ExitWatch.new(:pid($closed.pid));
+        LEAVE .close with $watch;
+        $closed.close;
+        ok $watch.wait(:timeout-ms(0)), 'close ends it';
+    };
+
+    subtest 'a pane that runs another program is left to it' => {
+        my $program = $server.start-program(['/bin/sleep', '600']);
+        my $pane = $program.pane-id;
+        $fixture.cmd('respawn-pane', '-k', '-t', $pane, '--', '/bin/sleep', '601');
+        my &running = { $fixture.cmd('display-message', '-p', '-t', $pane, '#{pane_dead} #{pane_pid}').trim };
+        my $other = running();
+        isnt $other, "0 {$program.pid}", 'the pane runs another process';
+        for <wait capture terminate> -> $method {
+            throws-like { $program."$method"() }, X::LibTmux::StaleReference, "$method refuses the pane";
+        }
+        lives-ok { $program.close }, 'close does nothing';
+        is running(), $other, 'the other program still runs';
+        $fixture.cmd('kill-pane', '-t', $pane);
+        is-deeply panes(), $fixture-panes, 'the daemon is as it was once the pane is removed by hand';
+    };
+
+    subtest 'a start that fails removes the program it had started' => {
+        # This stand-in runs the respawn, which arrives inside a guarded command, and reports a failure.
+        my $wrapper = $fixture.directory.add('fails-respawn');
+        LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
+        write-wrapper($wrapper, q:to/RAKU/, :$binary);
+            if @*ARGS.first(*.contains('respawn-pane')).defined { run $binary, |@*ARGS; exit 1 }
+            exec-program($binary, |@*ARGS);
+            RAKU
+        my $fails = LibTmux::Server.new(:binary($wrapper.Str),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+        LEAVE $fails.close if $fails.defined;
+        throws-like { $fails.start-program(['/bin/sleep', '600']) }, X::LibTmux::Command,
+            :kind<exit>, 'the failure is reported';
+        is-deeply panes(), $fixture-panes, 'and nothing is left of the start';
+    };
+
     subtest 'the session a start creates is found by its name' => {
         my $program = $server.start-program(['/bin/sleep', '600']);
         LEAVE $program.close;

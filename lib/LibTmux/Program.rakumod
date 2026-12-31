@@ -83,8 +83,9 @@ sub bounded-output(Blob:D $captured, Positive:D $max-lines, Positive:D $max-byte
     Output.new(:$bytes, :$truncated)
 }
 
-sub live-pid($row --> Int:D) {
-    $row.defined && !$row.value('dead') ?? ($row.value('pid') // 0) !! 0
+# Whether tmux has collected the program. Until it has, no other process can get its PID.
+sub collected($row --> Bool:D) {
+    $row.value('dead-status').defined || $row.value('dead-signal').defined
 }
 
 #| Captured connection settings; retaining them owns no process.
@@ -95,10 +96,21 @@ has Incarnation:D $.incarnation is required;
 has SessionId:D $.session-id is required;
 #| Pane the start created, which holds the program.
 has PaneId:D $.pane-id is required;
+#| Process ID of the program, as tmux gave it when it started the program. A handle built
+#| without one takes whatever runs in the pane for its program.
+has Positive $.pid;
 
 method !gate(Str:D $method --> Nil) {
     # The class that declares the method is the one the registry names, also in a subclass.
     require-api(operation-capabilities($!incarnation), ::?CLASS.^name ~ '.' ~ $method);
+}
+
+# Refuse a pane that runs another program. From 3.8 tmux names no process once the pane has
+# lost its terminal, so a missing PID says nothing.
+method !same-program($pid --> Nil) {
+    X::LibTmux::StaleReference.new(
+        :message('The pane of this program now runs another program')).throw
+        if $!pid.defined && $pid.defined && $pid != $!pid;
 }
 
 method !with-runtime(&body) {
@@ -115,7 +127,9 @@ method !row(Runtime:D $runtime, Cancellation :$cancel = Cancellation) {
     my @rows = $runtime.read($projection, Invocation.new(:argv([
         'list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $!pane-id ~ '}',
     ])), :incarnation($!incarnation), :$cancel);
-    @rows.elems ?? @rows[0] !! Nil
+    return Nil unless @rows;
+    self!same-program(@rows[0].value('pid'));
+    @rows[0]
 }
 
 method !present(Runtime:D $runtime, Cancellation :$cancel = Cancellation) {
@@ -127,7 +141,11 @@ method !present(Runtime:D $runtime, Cancellation :$cancel = Cancellation) {
 
 # A descriptor for the running program, or -1 when it has already exited.
 method !pidfd(Runtime:D $runtime, $row --> Int:D) {
-    my $pid = live-pid($row) or return -1;
+    return -1 if collected($row);
+    my $pid = $!pid // $row.value('pid');
+    X::LibTmux::Command.new(:kind<process>, :outcome(NotStarted),
+        :message('tmux does not say which process the running program is')).throw
+        unless $pid.defined;
     my $fd = pidfd_open($pid, 0);
     if $fd < 0 {
         # Only "no such process" means the program ended. The number is read at once,
@@ -137,10 +155,14 @@ method !pidfd(Runtime:D $runtime, $row --> Int:D) {
         X::LibTmux::Command.new(:kind<process>, :outcome(NotStarted), :$pid,
             :message("The running program could not be opened: pidfd_open failed with errno $errno")).throw;
     }
-    # A pane that still names this live process proves the descriptor is not a recycled PID.
-    return $fd if live-pid(self!row($runtime)) == $pid;
-    native-close($fd);
-    -1
+    {
+        # A program tmux had not collected by now proves the descriptor is not a recycled PID.
+        my $running = False;
+        LEAVE native-close($fd) unless $running;
+        my $after = self!present($runtime);
+        $running = !collected($after) && ($after.value('pid') // $pid) == $pid;
+        $running ?? $fd !! -1
+    }
 }
 
 #| A value-only reference to the program's pane, for input and raw commands; no I/O.
@@ -162,7 +184,8 @@ method wait(Mu :$timeout-ms = Int, Cancellation :$cancel = Cancellation --> Exit
                 :message('The wait was cancelled; the program was left running')).throw
                 if $cancel.defined && $cancel.cancelled;
             my $row = self!present($runtime, :$cancel);
-            # tmux marks the pane dead before it records how the program ended.
+            # tmux can know how the program ended before it has read the rest of the output;
+            # it marks the pane dead after both.
             $exit = program-exit($row.value('dead-status') // Int, $row.value('dead-signal') // Str)
                 if $row.value('dead');
             last if $exit.defined;
@@ -178,15 +201,17 @@ method wait(Mu :$timeout-ms = Int, Cancellation :$cancel = Cancellation --> Exit
     })
 }
 
-# Rows of history the pane holds above its screen.
+# Rows of history the program's pane holds above its screen.
 method !history-rows(Runtime:D $runtime --> Int:D) {
-    my $rows = $runtime.execute(Invocation.new(:argv([
-        'list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $!pane-id ~ '}', '-F', '#{history_size}',
+    my $said = $runtime.execute(Invocation.new(:argv([
+        'list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $!pane-id ~ '}',
+        '-F', '#{pane_pid}/#{history_size}',
     ])), :incarnation($!incarnation)).stdout.decode('utf8-c8');
+    my $match = $said ~~ /^ $<pid>=[ <[0..9]>* ] '/' $<rows>=[ <[0..9]>+ ] "\n" $/;
     X::LibTmux::Cardinality.new(:entity<pane>, :count(0),
-        :message('The pane of this program no longer exists')).throw
-        unless $rows ~~ /^ <[0..9]>+ "\n" $/;
-    $rows.trim.Int
+        :message('The pane of this program no longer exists')).throw unless $match;
+    self!same-program(~$match<pid> ?? $match<pid>.Int !! Int);
+    $match<rows>.Int
 }
 
 #| Read the newest lines the pane holds; empty lines below the last written one are left out.
@@ -207,7 +232,8 @@ method capture(Positive:D :$max-lines = 2000,
 }
 
 #| Send one signal to the running program; False means it had already ended. A running
-#| program that cannot be opened is an X::LibTmux::Command of kind C<process>.
+#| program that cannot be opened is an X::LibTmux::Command of kind C<process>, and a pane
+#| that runs another program now is an X::LibTmux::StaleReference.
 method terminate(Int:D :$signal = SIGTERM --> Bool:D) is single-operation {
     invalid-argument('signal must be a signal number from 1 through 64')
         unless $signal !~~ Bool && 1 <= $signal <= 64;
@@ -236,7 +262,8 @@ method close(--> Nil) is single-operation {
             {
                 $fd = self!pidfd($runtime, $row);
                 CATCH {
-                    when X::LibTmux::StaleReference { .rethrow }
+                    # Its daemon was replaced, its pane runs another program, or the pane is gone.
+                    when X::LibTmux::StaleReference | X::LibTmux::Cardinality { .rethrow }
                     default { $unwatched = $_ }
                 }
             }
@@ -247,7 +274,7 @@ method close(--> Nil) is single-operation {
                 :message('The pane of this program could not be removed')).throw
                 if self!row($runtime).defined;
             X::LibTmux::Command.new(:kind<cleanup>, :outcome(Indeterminate),
-                :pid(live-pid($row)), :cause($unwatched),
+                :pid($!pid // Int), :cause($unwatched),
                 :message('The pane was removed, but the program could not be watched to its end: '
                     ~ $unwatched.message)).throw if $unwatched.defined;
             if $fd >= 0 {
@@ -257,14 +284,15 @@ method close(--> Nil) is single-operation {
                 unless $ended(1000) {
                     pidfd_send_signal($fd, SIGKILL.Int, Pointer, 0);
                     X::LibTmux::Command.new(:kind<cleanup>, :outcome(Indeterminate),
-                        :pid(live-pid($row)),
+                        :pid($!pid // $row.value('pid') // Int),
                         :message('The program did not end after its pane was removed')).throw
                         unless $ended(1000);
                 }
             }
         }
-        # A replaced or stopped daemon took the pane with it.
-        CATCH { when X::LibTmux::StaleReference { } }
+        # A stopped daemon took the pane with it, and a pane that is gone or runs another
+        # program is not this program's to remove.
+        CATCH { when X::LibTmux::StaleReference | X::LibTmux::Cardinality { } }
     });
     Nil
 }
@@ -276,6 +304,12 @@ A Program names one program in one daemon incarnation and holds no process and
 no descriptor. C<Server.start-program> creates a detached session for it and
 returns this handle, and C<Server.run-program> does the whole run in one call.
 A method that talks to tmux opens a short-lived client and closes it.
+
+C<pid> is the program's process ID. When something else has respawned the pane
+with another program, C<wait>, C<capture> and C<terminate> throw an
+X::LibTmux::StaleReference, and C<close> leaves the pane and that program
+alone. tmux 3.8 no longer names the process of a pane once its program has
+ended, so there a replacement that has ended as well is taken for the program.
 
 B<The tmux it needs.> The program run needs tmux 3.7 or newer. On an older
 daemon the Server methods create nothing, and C<wait>, C<capture>,
@@ -320,7 +354,8 @@ no I/O. Its C<send-text> and C<send-keys> reach the program.
 
 B<Ending the program.> C<terminate> sends one signal, SIGTERM unless you name
 another, and returns False when the program had already ended. It does not
-wait; call C<wait> afterwards. A program may ignore the signal.
+wait; call C<wait> afterwards. A program may ignore the signal. One that closed
+its terminal and runs on has not ended.
 
 C<terminate> and C<close> reach the program through a process descriptor, which
 needs Linux 5.3 and glibc 2.36 or newer. A program that runs but cannot be

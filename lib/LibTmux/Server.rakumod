@@ -95,6 +95,12 @@ sub remove-after(LibTmux::Program:D $program, Exception:D $failure, Str:D $what 
 sub program-session(--> Str:D) {
     'libtmux-program-' ~ $*PID ~ '-' ~ (^2 ** 32).pick.fmt('%08x')
 }
+# A command that tmux runs together with the next one: a guard sends both as one list, so
+# nothing else happens in the daemon between them, and a failure of the first ends the list.
+my role FollowedBy {
+    has Invocation $.next-command;
+    method source(--> Str:D) { callsame() ~ ' ; ' ~ $!next-command.source }
+}
 sub created(Runtime:D $runtime, Observation:D $observation, Invocation:D $command,
             Cancellation :$cancel = Cancellation, Instant :$deadline = Instant --> SessionRef:D) {
     my $result = $runtime.execute($command, :incarnation($observation.incarnation), :$cancel, :$deadline);
@@ -507,10 +513,11 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
         # The class that declares the method is the one the registry names, also in a subclass.
         require-api($observation.capabilities, ::?CLASS.^name ~ '.start-program-async');
         my $identity = $observation.incarnation;
-        my &send = -> *@argv {
-            $!runtime.execute(Invocation.new(:@argv, :max-bytes($!max-command-bytes)),
-                :incarnation($identity), :$cancel, :$deadline)
+        my &dispatch = -> $command {
+            $!runtime.execute($command, :incarnation($identity), :$cancel, :$deadline)
         };
+        my &command = -> *@argv { Invocation.new(:@argv, :max-bytes($!max-command-bytes)) };
+        my &send = -> *@argv { dispatch(command(|@argv)) };
         # The pane must keep its exit status before the program can end, so a placeholder holds it.
         my $ids = send('new-session', '-d', '-s', program-session(), '-P', '-F',
             'LTM1-program-#{session_id}/#{pane_id}', '-x', $width.Str, '-y', $height.Str,
@@ -523,10 +530,18 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
         {
             send('set-option', '-p', '-t', $started.pane-id, 'remain-on-exit', 'on');
             send('set-option', '-p', '-t', $started.pane-id, 'remain-on-exit-format', '');
-            send('respawn-pane', '-k', '-t', $started.pane-id, |$spawn, '--', |$program);
+            # From 3.8 tmux forgets the PID of a program that ends or closes its terminal, so
+            # it is read before the daemon can do anything else.
+            my $pid = dispatch(command('respawn-pane', '-k', '-t', $started.pane-id, |$spawn, '--', |$program)
+                but FollowedBy(command('list-panes', '-a', '-f', '#{==:#{pane_id},' ~ $started.pane-id ~ '}',
+                    '-F', '#{pane_pid}'))).stdout.decode('utf8-c8');
+            X::LibTmux::Decode.new(:schema<start-program>,
+                :message('The start did not return one process identifier')).throw
+                unless $pid ~~ /^ <[1..9]> <[0..9]>* "\n" $/;
+            # The handle without a PID removes whatever a start that failed left in its own pane.
             CATCH { default { remove-after($started, $_, 'The start failed'); .rethrow } }
+            $started.clone(:pid($pid.trim.Int))
         }
-        $started
     })
 }
 #| Run a program to its end: start it, wait, read bounded output and remove its session.
