@@ -305,13 +305,12 @@ a UTF-8 sequence. C<truncated> is True when the pane held lines or bytes older
 than the ones returned. tmux discards history beyond the C<history-limit>
 option before a capture can see it.
 
-The end of a program's
-output can be missing from every capture, and from the output C<run-program>
-returns, when the program ends right after writing it: tmux stops reading a
-pane once it has collected the program. Before it stops, tmux 3.7 and newer
-look for output the pane has not read yet, and 3.6 through 3.6b look only where
-the pane has a pipe open; the loss was seen on tmux 3.8 as well. The exit status
-and signal are exact.
+The end of a program's output can be missing from every capture, and from the
+output C<run-program> returns, when the program ends right after writing it:
+tmux stops reading a pane once it has collected the program. Before it stops,
+tmux 3.7 and newer look for output the pane has not read yet, and 3.6 through
+3.6b look only where the pane has a pipe open; the loss was seen on tmux 3.8 as
+well. The exit status and signal are exact.
 
 =item Read bounded output: C<capture>
 
@@ -336,10 +335,11 @@ program end.
 B<Cleaning up.> C<close> removes the pane the start created, which removes its
 window and session unless you added something else to them, and removes nothing
 else. Removing the pane hangs the program up; C<close> waits for it to end and
-kills one that has not ended after a second. Processes the program started and
-moved to another session are not followed. A second C<close>, or one after the
-daemon stopped, does nothing. A handle that is never closed leaves its session
-in the daemon.
+kills one that has not ended after a second. Only the program itself is watched
+and killed. A process it started can outlive C<close>: one that ignores the
+hangup, even in the same session, and one that left the program's session or
+terminal. A second C<close>, or one after the daemon stopped, does nothing. A
+handle that is never closed leaves its session in the daemon.
 
 The session a start creates is named C<libtmux-program->, then the process ID
 of the caller, a hyphen and eight hexadecimal digits. A start that fails removes
