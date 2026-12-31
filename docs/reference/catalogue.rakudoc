@@ -1736,7 +1736,7 @@ Source: L<https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c
 
 =item C<program-owned>
 
-feature; refuse; since 3.7. Before a kept pane is marked dead, tmux looks for output it has not read yet on every pane from 3.7; older releases look only where a pipe is open, and a program that prints a lot and exits usually loses the end of its output there.
+feature; refuse; since 3.7. Before a kept pane is marked dead, tmux looks for output it has not read yet on every pane from 3.7; older releases look only where a pipe is open, and a program that prints a lot and exits often loses the end of its output there.
 
 
 

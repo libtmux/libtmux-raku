@@ -2361,7 +2361,7 @@
       "kind": "feature",
       "handling": "refuse",
       "since": "3.7",
-      "reason": "Before a kept pane is marked dead, tmux looks for output it has not read yet on every pane from 3.7; older releases look only where a pipe is open, and a program that prints a lot and exits usually loses the end of its output there.",
+      "reason": "Before a kept pane is marked dead, tmux looks for output it has not read yet on every pane from 3.7; older releases look only where a pipe is open, and a program that prints a lot and exits often loses the end of its output there.",
       "source": "https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/window.c#L372-L384",
       "summary": "Start a program in a session the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created.",
       "apis": [
