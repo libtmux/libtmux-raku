@@ -2,15 +2,17 @@ use v6.d;
 use Test;
 use LibTmux;
 use LibTmux::Exceptions;
+use LibTmux::Catalogue;
 use Test::LibTmux::Fixture;
 use Test::LibTmux::Wrapper;
 
 # Outer: one borrowed daemon; every program runs in a session its own start creates.
 my $binary = %*ENV<LIBTMUX_TEST_TMUX> // die 'LIBTMUX_TEST_TMUX is required';
-with-tmux(-> $fixture {
+with-tmux(sub ($fixture) {
     my $server = LibTmux::Server.new(:$binary, :socket-path($fixture.socket-path.Str));
     LEAVE $server.close if $server.defined;
     my &panes = { $fixture.cmd('list-panes', '-a', '-F', '#{session_name} #{pane_id}').lines.sort.List };
+    my &sessions = { $fixture.cmd('list-sessions', '-F', '#{session_id} #{session_name}').lines.sort.List };
     my &text = -> $output { $output.bytes.decode('utf8') };
     my sub eventually(&condition --> Bool:D) {
         for ^200 { return True if condition(); sleep 0.05 }
@@ -23,6 +25,47 @@ with-tmux(-> $fixture {
         "n=0; until $held | grep -qxF '$line' || [ \$n -gt 500 ]; do n=\$((n + 1)); done"
     };
     my $fixture-panes = panes();
+    my $fixture-sessions = sessions();
+    # The program run starts at tmux 3.6. tmux itself says which release this is, so the
+    # choice below does not come from the registry this file checks.
+    my $release = parse-tmux-version($fixture.cmd('display-message', '-p', '#{version}').chomp);
+    my $runs = $release.at-least(parse-tmux-version('3.6'));
+
+    subtest 'a daemon older than tmux 3.6 is refused before anything is created' => {
+        my $wrapper = $fixture.directory.add('old-daemon');
+        LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
+        # An older daemon is asked as it is. One that runs programs is asked through a
+        # stand-in whose answer to the release probe is 3.5a.
+        write-wrapper($wrapper, q:to/RAKU/, :$binary) if $runs;
+            exec-program($binary, |@*ARGS.map(*.subst('#{version}', '3.5a')));
+            RAKU
+        my $old = LibTmux::Server.new(:binary($runs ?? $wrapper.Str !! $binary),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+        LEAVE $old.close if $old.defined;
+        is $old.capabilities.daemon-version, ($runs ?? '3.5a' !! $release.release),
+            'the daemon is observed older than tmux 3.6';
+        my &refused = -> &call, $what {
+            throws-like &call, X::LibTmux::Unsupported, :feature<program-owned>,
+                :state(NotSupported), :reason(/ '3.6' /), "$what is refused by its capability";
+        };
+        refused({ $old.start-program(['/bin/true', 'x']) }, 'start-program');
+        refused({ await $old.start-program-async(['/bin/true', 'x']) }, 'start-program-async');
+        refused({ $old.run-program(['/bin/true', 'x']) }, 'run-program');
+        refused({ await $old.run-program-async(['/bin/true', 'x']) }, 'run-program-async');
+        # A handle can only be built by hand here; this one names the pane that was there first.
+        my $kept = $old.query-panes.list[0].ref;
+        my $handle = LibTmux::Program.new(:endpoint($kept.endpoint), :incarnation($kept.incarnation),
+            :session-id($old.query-sessions.list[0].ref.id), :pane-id($kept.id));
+        refused({ $handle.wait(:timeout-ms(1_000)) }, 'wait');
+        refused({ $handle.capture }, 'capture');
+        refused({ $handle.terminate }, 'terminate');
+        refused({ $handle.close }, 'close');
+        is-deeply panes(), $fixture-panes, 'the pane listing is unchanged';
+        is-deeply sessions(), $fixture-sessions, 'the session listing is unchanged';
+        ok $fixture-sessions.first(*.ends-with(' fixture')).defined,
+            'the session that was there before is still there';
+    };
+    return unless $runs;
 
     subtest 'an exit status and a signal are reported apart' => {
         my $exited = $server.run-program(['/bin/sh', '-c', "echo out; {shown('out')}; exit 7"]);
@@ -139,22 +182,6 @@ with-tmux(-> $fixture {
         throws-like { $program.wait(:timeout-ms(1_000)) }, X::LibTmux::StaleReference,
             'a stopped daemon is not a running program';
         lives-ok { $program.close }, 'there is nothing left to remove';
-    };
-
-    subtest 'a daemon below the floor is refused before anything is created' => {
-        my $wrapper = $fixture.directory.add('old-daemon');
-        LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
-        # The identity probe asks the daemon for its release; this one answers 3.2a.
-        write-wrapper($wrapper, q:to/RAKU/, :$binary);
-            exec-program($binary, |@*ARGS.map(*.subst('#{version}', '3.2a')));
-            RAKU
-        my $old = LibTmux::Server.new(:binary($wrapper.Str),
-            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
-        LEAVE $old.close if $old.defined;
-        is $old.capabilities.daemon-version, '3.2a', 'the daemon is observed below the floor';
-        throws-like { $old.start-program(['/bin/true', 'x']) }, X::LibTmux::Unsupported,
-            :feature<program-argv>, :state(NotSupported), 'the start is refused by its own capability';
-        is-deeply panes(), $fixture-panes, 'no pane was created';
     };
 });
 

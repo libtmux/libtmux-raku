@@ -5,25 +5,6 @@
         "LibTmux::Server.start-program",
         "LibTmux::Server.start-program-async",
         "LibTmux::Server.run-program",
-        "LibTmux::Server.run-program-async"
-      ],
-      "commands": [
-        {
-          "command": "respawn-pane"
-        }
-      ],
-      "error": "X::LibTmux::Unsupported",
-      "handling": "refuse",
-      "id": "program-argv",
-      "name": "Literal program arguments",
-      "since": "3.3a",
-      "summary": "Start a program in a pane from an executable and literal arguments that no shell reads."
-    },
-    {
-      "apis": [
-        "LibTmux::Server.start-program",
-        "LibTmux::Server.start-program-async",
-        "LibTmux::Server.run-program",
         "LibTmux::Server.run-program-async",
         "LibTmux::Program.wait",
         "LibTmux::Program.capture",
@@ -63,8 +44,27 @@
       "handling": "refuse",
       "id": "program-owned",
       "name": "Owned program",
-      "since": "3.3a",
+      "since": "3.6",
       "summary": "Start a program in a session the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created."
+    },
+    {
+      "apis": [
+        "LibTmux::Server.start-program",
+        "LibTmux::Server.start-program-async",
+        "LibTmux::Server.run-program",
+        "LibTmux::Server.run-program-async"
+      ],
+      "commands": [
+        {
+          "command": "respawn-pane"
+        }
+      ],
+      "error": "X::LibTmux::Unsupported",
+      "handling": "refuse",
+      "id": "program-argv",
+      "name": "Literal program arguments",
+      "since": "3.6",
+      "summary": "Start a program in a pane from an executable and literal arguments that no shell reads; only the program-run APIs take them, so the entry starts where program-owned does."
     }
   ],
   "floor": {

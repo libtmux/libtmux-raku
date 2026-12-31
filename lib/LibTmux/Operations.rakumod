@@ -26,6 +26,7 @@ sub operation-capabilities(Incarnation:D $incarnation --> LibTmux::Capabilities:
 }
 
 #| Require every catalogue feature that names this public API, before any effect.
+#| The entries are asked in catalogue order, so the first one that refuses is the one named.
 sub require-api(LibTmux::Capabilities:D $capabilities, Str:D $api --> Nil) is export {
     my @features = catalogue().all-capabilities.grep({
         .kind eq 'feature' && .apis.first(* eq $api).defined
