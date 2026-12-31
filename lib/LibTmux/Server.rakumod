@@ -470,10 +470,12 @@ method new-session(:$name!, :$shell-command = Str, :$width = 80, :$height = 24 -
 }
 
 #| Start a program from literal arguments in a session this call creates; close the result.
+#| versionadded: 0.0.2
 method start-program(Mu $argv, *%options --> LibTmux::Program:D) is single-operation {
     await self.start-program-async($argv, |%options)
 }
 #| Resolve to the handle once the program runs; a failed start removes what it created.
+#| versionadded: 0.0.2
 method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Map.new,
                            Mu :$width = 80, Mu :$height = 24,
                            Cancellation :$cancel = Cancellation --> Promise:D) is single-operation('async') {
@@ -510,10 +512,12 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
     })
 }
 #| Run a program to its end: start it, wait, read bounded output and remove its session.
+#| versionadded: 0.0.2
 method run-program(Mu $argv, *%options --> LibTmux::Program::Completion:D) is single-operation {
     await self.run-program-async($argv, |%options)
 }
 #| Resolve to the exit and output. A timeout or cancellation ends the program first.
+#| versionadded: 0.0.2
 method run-program-async(Mu $argv, Mu :$timeout-ms = Int, Mu :$max-lines = 2000,
                          Mu :$max-bytes = 1024 * 1024, Cancellation :$cancel = Cancellation,
                          *%start --> Promise:D) is single-operation('async') {

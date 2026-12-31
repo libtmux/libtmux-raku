@@ -285,4 +285,6 @@ argument to the default shell. A one-element program is therefore started
 through C</bin/sh> with the name as a positional parameter, so the shell reads
 no part of it. A program that cannot be executed is reported as an exit: status
 1 from tmux, or 127 from C</bin/sh> for a one-element program.
+
+versionadded: 0.0.2
 =end pod
