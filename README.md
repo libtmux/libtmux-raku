@@ -418,7 +418,7 @@ its end, reads the pane and removes the session.
 [`Server.start-program`][api-server-start-program] hands back a
 [`Program`][api-program] to wait on, read, signal and close yourself.
 
-The program run needs tmux 3.6 or newer, so this program asks
+The program run needs tmux 3.7 or newer, so this program asks
 [`Capabilities.supports`][api-capabilities-supports] first.
 
 <!-- runs: examples/run-program.raku -->
@@ -448,7 +448,7 @@ sub MAIN(Str:D :$tmux = 'tmux') {
 ```
 
 It prints `two words` and `$HOME; *`, then `truncated: False` and
-`exit status: 3`. On a tmux older than 3.6 it prints one line that says so.
+`exit status: 3`. On a tmux older than 3.7 it prints one line that says so.
 
 - The exit status and signal are exact. tmux can lose what a program writes
   just before it ends.

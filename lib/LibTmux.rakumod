@@ -346,7 +346,7 @@ complete current graph.
 C<Server.run-program> takes a program as a list of literal arguments, creates a
 session for it, waits for its end and returns the exit and the output.
 C<Server.start-program> returns a L<Program|LibTmux::Program> to wait on, read,
-signal and close yourself. Both need tmux 3.6 or newer, so ask the capability
+signal and close yourself. Both need tmux 3.7 or newer, so ask the capability
 first:
 
 =comment runs: examples/run-program.raku

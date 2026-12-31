@@ -20,7 +20,7 @@
   `start-program` hands back a `Program`, which waits for the exit status or
   signal, reads bounded output, sends a signal and removes only what the start
   created. `run-program` does all of that in one call and hands back a
-  `Completion`: the exit and the output. The program run needs tmux 3.6 or
+  `Completion`: the exit and the output. The program run needs tmux 3.7 or
   newer; an older daemon is refused with `X::LibTmux::Unsupported` before
   anything is created. The end of a program's output can be missing when the
   program ends right after writing it; the exit status and signal are exact.
@@ -30,7 +30,7 @@
 - Add the `run-program.raku` example, with a README section and a native
   guide section that quote it.
 - Add `capabilities.json`, generated from the capability registry, with the
-  `program-argv` and `program-owned` entries, both from tmux 3.6.
+  `program-argv` and `program-owned` entries, both from tmux 3.7.
 
 ## 0.0.1 - 2026-11-13
 

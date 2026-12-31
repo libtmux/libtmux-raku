@@ -864,7 +864,7 @@ does the whole run: it starts the program, waits for it, reads bounded output
 and removes the session, and it ends the program first when C<:timeout-ms>
 or C<:cancel> stops the run. C<:directory> and C<:environment> apply to the
 program alone; tmux takes C<PATH> from this Server's endpoint instead. The
-program run needs tmux 3.6 or newer: an older daemon is refused with
+program run needs tmux 3.7 or newer: an older daemon is refused with
 X::LibTmux::Unsupported before anything is created. The output can lack what
 the program wrote just before it ended; the Program documentation says why.
 

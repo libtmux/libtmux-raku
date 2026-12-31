@@ -114,7 +114,7 @@ It prints `hello from Raku` and `Screen capture confirmed`.
 
 [`run-program.raku`](run-program.raku) runs `/bin/sh` with two literal
 arguments in a session of its own, waits for it and reads its output and exit
-status. It needs tmux 3.6 or newer and asks the capability first.
+status. It needs tmux 3.7 or newer and asks the capability first.
 
 ```console
 $ raku run-program.raku
