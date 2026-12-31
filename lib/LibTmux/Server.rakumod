@@ -550,7 +550,8 @@ method run-program(Mu $argv, *%options --> LibTmux::Program::Completion:D) is si
     await self.run-program-async($argv, |%options)
 }
 #| Resolve to the exit and output. A timeout or cancellation ends the program first; a
-#| program that could not be removed is an X::LibTmux::Command of kind C<cleanup>.
+#| program that could not be removed is an X::LibTmux::Command of kind C<cleanup>. An error
+#| after the program ended carries its C<exitcode> or C<signal>.
 #| versionadded: 0.0.2
 method run-program-async(Mu $argv, Mu :$timeout-ms = Int, Mu :$max-lines = 2000,
                          Mu :$max-bytes = 1024 * 1024, Cancellation :$cancel = Cancellation,
@@ -561,9 +562,10 @@ method run-program-async(Mu $argv, Mu :$timeout-ms = Int, Mu :$max-lines = 2000,
         unless $max-lines ~~ Positive:D && $max-bytes ~~ Positive:D;
     self.start-program-async($argv, |%start, :$cancel).then(-> $started {
         my $program = $started.result;
+        my LibTmux::Program::Exit $exit;
         my $completion;
         {
-            my $exit = $program.wait(:$timeout-ms, :$cancel);
+            $exit = $program.wait(:$timeout-ms, :$cancel);
             $completion = LibTmux::Program::Completion.new(:$exit,
                 :output($program.capture(:$max-lines, :$max-bytes)));
             CATCH {
@@ -580,6 +582,18 @@ method run-program-async(Mu $argv, Mu :$timeout-ms = Int, Mu :$max-lines = 2000,
             }
         }
         $program.close;
+        # A failure after the program ended does not take its exit from the caller.
+        CATCH {
+            default {
+                .rethrow unless $exit.defined;
+                X::LibTmux::Command.new(:kind($_ ~~ X::LibTmux::Command ?? .kind !! 'process'),
+                    :outcome($_ ~~ X::LibTmux::Command ?? .outcome !! Indeterminate),
+                    :exitcode($exit.exitcode), :signal($exit.signal), :cause($_),
+                    :message('The program ended with ' ~ ($exit.signal.defined
+                        ?? "signal {$exit.signal}" !! "status {$exit.exitcode}")
+                        ~ ", but the run failed: {.message}")).throw
+            }
+        }
         $completion
     })
 }

@@ -328,10 +328,13 @@ with-tmux(sub ($fixture) {
             X::LibTmux::Command, :kind<cleanup>, :outcome(Indeterminate),
             :message(/ 'met its deadline, and its program could not be removed' /),
             'a deadline whose cleanup failed is not reported as an ended program';
+        throws-like { $keeps.run-program(['/bin/sh', '-c', 'exit 7']) },
+            X::LibTmux::Command, :kind<cleanup>, :exitcode(7), :message(/ 'ended with status 7, but' /),
+            'a cleanup that fails after the program ended still reports its exit';
         my @left = panes().grep({ $_ eq $fixture-panes.none });
-        is @left.elems, 1, 'the pane the run could not remove is still there';
+        is @left.elems, 2, 'the panes the runs could not remove are still there';
         $fixture.cmd('kill-pane', '-t', .words[1]) for @left;
-        is-deeply panes(), $fixture-panes, 'the daemon is as it was once the pane is removed by hand';
+        is-deeply panes(), $fixture-panes, 'the daemon is as it was once they are removed by hand';
     };
 
     subtest 'a subclass is asked for the same capability' => {
