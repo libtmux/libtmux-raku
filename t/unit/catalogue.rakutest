@@ -125,17 +125,17 @@ subtest 'a published capability gates each public API it names' => {
     my $owned = @published.first(*.id eq 'program-owned');
     ok $owned.defined, 'the registry publishes the owned program';
     is-deeply @published.map({ .id => .since }).sort.List,
-        ('program-argv' => '3.6', 'program-owned' => '3.6'),
-        'the program run and its literal arguments start at tmux 3.6';
-    my $first = LibTmux::Capabilities.new(:daemon-version<3.6>);
-    my $older = LibTmux::Capabilities.new(:daemon-version<3.5a>);
+        ('program-argv' => '3.7', 'program-owned' => '3.7'),
+        'the program run and its literal arguments start at tmux 3.7';
+    my $first = LibTmux::Capabilities.new(:daemon-version<3.7>);
+    my $older = LibTmux::Capabilities.new(:daemon-version<3.6b>);
     for @published.map(*.apis.Slip).unique -> $api {
         my ($class, $method) = $api.split('.');
         ok ::($class).^can($method), "$api is a method of the library";
-        lives-ok { require-api($first, $api) }, "$api is available on tmux 3.6";
+        lives-ok { require-api($first, $api) }, "$api is available on tmux 3.7";
         throws-like { require-api($older, $api) }, X::LibTmux::Unsupported,
             :feature<program-owned>, :state(NotSupported), :reason($owned.reason),
-            "$api is refused on tmux 3.5a by the entry, not by the floor";
+            "$api is refused on tmux 3.6b by the entry, not by the floor";
     }
     throws-like { require-api($first, 'LibTmux::Server.unlisted') }, X::LibTmux::Decode,
         'an API that no entry names cannot pass as supported';

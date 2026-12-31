@@ -1736,23 +1736,23 @@ Source: L<https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c
 
 =item C<program-owned>
 
-feature; refuse; since 3.6. A pane kept by remain-on-exit reports the exit status or signal of its program from 3.6, the first release that collects the program on a build with utempter.
+feature; refuse; since 3.7. Before a kept pane is marked dead, tmux looks for output it has not read yet on every pane from 3.7; older releases look only where a pipe is open, and a program that prints a lot and exits usually loses the end of its output there.
 
 
 
 
 
-Source: L<https://github.com/tmux/tmux/blob/0dac7fe434d029a4f0b819cba8eb7963df291990/server-fn.c#L320-L329>
+Source: L<https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/window.c#L372-L384>
 
 =item C<program-argv>
 
-feature; refuse; since 3.6. A pane command of two or more arguments is executed directly, with no shell reading them; the APIs that take one start an owned program, which needs 3.6.
+feature; refuse; since 3.7. A pane command of two or more arguments is executed directly, with no shell reading them; the APIs that take one start an owned program, which needs 3.7.
 
 
 
 
 
-Source: L<https://github.com/tmux/tmux/blob/0dac7fe434d029a4f0b819cba8eb7963df291990/spawn.c#L438-L466>
+Source: L<https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/spawn.c#L459-L487>
 
 =head2 Option types and scopes
 

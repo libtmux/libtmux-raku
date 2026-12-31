@@ -44,7 +44,7 @@
       "handling": "refuse",
       "id": "program-owned",
       "name": "Owned program",
-      "since": "3.6",
+      "since": "3.7",
       "summary": "Start a program in a session the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created."
     },
     {
@@ -63,7 +63,7 @@
       "handling": "refuse",
       "id": "program-argv",
       "name": "Literal program arguments",
-      "since": "3.6",
+      "since": "3.7",
       "summary": "Start a program in a pane from an executable and literal arguments that no shell reads; only the program-run APIs take them, so the entry starts where program-owned does."
     }
   ],

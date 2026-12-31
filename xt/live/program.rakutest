@@ -26,27 +26,27 @@ with-tmux(sub ($fixture) {
     };
     my $fixture-panes = panes();
     my $fixture-sessions = sessions();
-    # The program run starts at tmux 3.6. tmux itself says which release this is, so the
+    # The program run starts at tmux 3.7. tmux itself says which release this is, so the
     # choice below does not come from the registry this file checks.
     my $release = parse-tmux-version($fixture.cmd('display-message', '-p', '#{version}').chomp);
-    my $runs = $release.at-least(parse-tmux-version('3.6'));
+    my $runs = $release.at-least(parse-tmux-version('3.7'));
 
-    subtest 'a daemon older than tmux 3.6 is refused before anything is created' => {
+    subtest 'a daemon older than tmux 3.7 is refused before anything is created' => {
         my $wrapper = $fixture.directory.add('old-daemon');
         LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
         # An older daemon is asked as it is. One that runs programs is asked through a
-        # stand-in whose answer to the release probe is 3.5a.
+        # stand-in whose answer to the release probe is 3.6b.
         write-wrapper($wrapper, q:to/RAKU/, :$binary) if $runs;
-            exec-program($binary, |@*ARGS.map(*.subst('#{version}', '3.5a')));
+            exec-program($binary, |@*ARGS.map(*.subst('#{version}', '3.6b')));
             RAKU
         my $old = LibTmux::Server.new(:binary($runs ?? $wrapper.Str !! $binary),
             :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
         LEAVE $old.close if $old.defined;
-        is $old.capabilities.daemon-version, ($runs ?? '3.5a' !! $release.release),
-            'the daemon is observed older than tmux 3.6';
+        is $old.capabilities.daemon-version, ($runs ?? '3.6b' !! $release.release),
+            'the daemon is observed older than tmux 3.7';
         my &refused = -> &call, $what {
             throws-like &call, X::LibTmux::Unsupported, :feature<program-owned>,
-                :state(NotSupported), :reason(/ '3.6' /), "$what is refused by its capability";
+                :state(NotSupported), :reason(/ '3.7' /), "$what is refused by its capability";
         };
         refused({ $old.start-program(['/bin/true', 'x']) }, 'start-program');
         refused({ await $old.start-program-async(['/bin/true', 'x']) }, 'start-program-async');
