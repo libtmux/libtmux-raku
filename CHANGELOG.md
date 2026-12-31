@@ -19,6 +19,8 @@
   from a list of literal arguments in a session the call creates. The
   `Program` they hand back waits for the exit status or signal, reads bounded
   output, sends a signal and removes only what the start created.
+- Add `capabilities.json`, generated from the capability registry, with the
+  `program-argv` and `program-owned` entries.
 
 ## 0.0.1 - 2026-11-13
 

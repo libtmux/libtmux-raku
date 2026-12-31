@@ -1,0 +1,77 @@
+{
+  "capabilities": [
+    {
+      "apis": [
+        "LibTmux::Server.start-program",
+        "LibTmux::Server.start-program-async",
+        "LibTmux::Server.run-program",
+        "LibTmux::Server.run-program-async"
+      ],
+      "commands": [
+        {
+          "command": "respawn-pane"
+        }
+      ],
+      "error": "X::LibTmux::Unsupported",
+      "handling": "refuse",
+      "id": "program-argv",
+      "name": "Literal program arguments",
+      "since": "3.3a",
+      "summary": "Start a program in a pane from an executable and literal arguments that no shell reads."
+    },
+    {
+      "apis": [
+        "LibTmux::Server.start-program",
+        "LibTmux::Server.start-program-async",
+        "LibTmux::Server.run-program",
+        "LibTmux::Server.run-program-async",
+        "LibTmux::Program.wait",
+        "LibTmux::Program.capture",
+        "LibTmux::Program.terminate",
+        "LibTmux::Program.close"
+      ],
+      "commands": [
+        {
+          "command": "new-session"
+        },
+        {
+          "command": "set-option",
+          "flags": [
+            "-p"
+          ]
+        },
+        {
+          "command": "respawn-pane",
+          "flags": [
+            "-k"
+          ]
+        },
+        {
+          "command": "list-panes",
+          "flags": [
+            "-f"
+          ]
+        },
+        {
+          "command": "capture-pane"
+        },
+        {
+          "command": "kill-pane"
+        }
+      ],
+      "error": "X::LibTmux::Unsupported",
+      "handling": "refuse",
+      "id": "program-owned",
+      "name": "Owned program",
+      "since": "3.3a",
+      "summary": "Start a program in a session the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created."
+    }
+  ],
+  "floor": {
+    "minimum": "3.3a"
+  },
+  "port": "raku",
+  "schema": "libtmux-capabilities/1",
+  "workarounds": [
+  ]
+}

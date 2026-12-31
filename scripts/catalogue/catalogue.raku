@@ -2,6 +2,7 @@ use v6.d;
 
 use JSON::Fast;
 use LibTmux::Catalogue;
+use LibTmux::Capabilities;
 
 sub manifest(--> Hash:D) {
     my $catalogue = catalogue();
@@ -28,6 +29,9 @@ sub manifest(--> Hash:D) {
             fallback => $spec.fallback;
         %record<since> = $spec.since if $spec.since.chars;
         %record<blockedBy> = $spec.blocked-by.Array if $spec.blocked-by.elems;
+        %record<summary> = $spec.summary if $spec.summary.chars;
+        %record<apis> = $spec.apis.Array if $spec.apis.elems;
+        %record<flags> = $spec.flags.map({ .key => .value.Array }).Hash if $spec.flags.elems;
         %record
     };
     my @options = $catalogue.all-options.map: -> $spec {
@@ -43,6 +47,41 @@ sub manifest(--> Hash:D) {
         minimum => $support.minimum, latest => $support.latest,
         fields => @fields, relations => @relations, capabilities => @capabilities,
         options => @options)
+}
+
+#| The capability manifest libtmux.org reads: the registry entries that name public APIs.
+sub capabilities(--> Hash:D) {
+    my $support = support-policy();
+    # A daemon below the floor is refused by every entry, so this is the error a caller meets.
+    my $below-floor = LibTmux::Capabilities.new(:daemon-version<0.1>);
+    my &refusal = -> $id {
+        my $error;
+        { $below-floor.require($id); CATCH { default { $error = .^name } } }
+        $error // die "Capability $id is not refused below the floor"
+    };
+    my @published = catalogue().all-capabilities.grep(*.apis.elems);
+    my &shared = -> $spec {
+        %(id => $spec.id, name => $spec.name, summary => $spec.summary,
+            handling => $spec.handling, apis => $spec.apis.Array,
+            commands => $spec.commands.map(-> $command {
+                my %entry = :$command;
+                %entry<flags> = $spec.flags{$command}.Array if $spec.flags{$command}:exists;
+                %entry
+            }).Array)
+    };
+    my @capabilities = @published.grep(*.kind eq 'feature').map: -> $spec {
+        die "Capability {$spec.id} lists exact releases, which the manifest cannot yet say"
+            if $spec.releases.elems;
+        my %entry = |shared($spec), since => $spec.since;
+        %entry<error> = refusal($spec.id) if $spec.handling eq 'refuse';
+        %entry
+    };
+    my @workarounds = @published.grep(*.kind eq 'defect').map: -> $spec {
+        %(|shared($spec), releases => $spec.releases.Array)
+    };
+    %(schema => 'libtmux-capabilities/1', port => 'raku',
+        floor => %(minimum => $support.minimum),
+        capabilities => @capabilities, workarounds => @workarounds)
 }
 
 sub documentation(--> Str:D) {
@@ -122,6 +161,7 @@ sub accessors(--> Str:D) {
 sub MAIN(Bool :$check = False, Str :$format = 'json', Str :$output = '') {
     my $rendered = do given $format {
         when 'json' { to-json(manifest(), :sorted-keys) ~ "\n" }
+        when 'capabilities' { to-json(capabilities(), :sorted-keys) ~ "\n" }
         when 'rakudoc' { documentation() }
         when 'raku' { accessors() }
         default { die "Unknown catalogue format $format" }

@@ -28,6 +28,21 @@ $reference.unlink;
 ($status, $out, $err) = render('--format=rakudoc', "--output=$reference", '--check');
 isnt $status, 0, 'a missing reference fails the check';
 
+my $manifest = $directory.add('capabilities.json');
+($status, $out, $err) = render('--format=capabilities', "--output=$manifest");
+is $status, 0, 'a capability manifest is written';
+($status, $out, $err) = render('--format=capabilities', "--output=$manifest", '--check');
+is $status, 0, 'a manifest the registry produced passes the check';
+is $manifest.slurp, 'capabilities.json'.IO.slurp, 'the committed manifest is the one the registry produces';
+
+my $entry = '"id": "program-owned"';
+my $tampered = $manifest.slurp.subst($entry, '"id": "program-renamed"');
+isnt $tampered, $manifest.slurp, 'the manifest has an entry to change';
+$manifest.spurt($tampered);
+($status, $out, $err) = render('--format=capabilities', "--output=$manifest", '--check');
+isnt $status, 0, 'a manifest entry changed without the registry fails the check';
+like $err, /'Generated catalogue differs'/, 'the failure names the changed manifest';
+
 ($status, $out, $err) = render('--format=unknown');
 isnt $status, 0, 'an unknown format is refused';
 like $err, /'Unknown catalogue format'/, 'the refusal names the format problem';
