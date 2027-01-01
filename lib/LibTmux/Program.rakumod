@@ -219,7 +219,7 @@ method !mine(--> Str:D) { '#{==:#{pane_id},' ~ $!pane-id ~ '}' }
 # longer exists. A pane that was respawned is refused.
 method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation :$cancel = Cancellation) {
     my $line = ReplyLine.new(:formats((HOLDS, |<pane_dead pane_dead_status pane_dead_signal pane_pid
-        history_size history_limit history_collected>.map({ '#{' ~ $_ ~ '}' })).List));
+        history_size history_limit history_collected alternate_on>.map({ '#{' ~ $_ ~ '}' })).List));
     my $question = Invocation.new(:argv(['list-panes', '-t', $!pane-id, '-f', self!mine, '-F', $line.format]));
     my $command = $first.defined ?? ($first but FollowedBy(($question,))) !! $question;
     my $respawned = X::LibTmux::StaleReference.new(
@@ -231,7 +231,8 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
         $reply = in-turn({ $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check) });
         my $text = $reply.stdout.decode('latin1');
         with $line.found($text)[0] -> $found {
-            my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted) = $found.value.list;
+            my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted, $alternate)
+                = $found.value.list;
             $respawned.throw unless $holds eq '1';
             # tmux can empty a pane without a trace in it. It then reports neither the end of
             # the program nor its process, and the process is gone. One that has only just ended
@@ -240,7 +241,9 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
             next if $lost;
             return PaneState.new(:dead($dead eq '1'), :status($status ?? $status.Int !! Int),
                 :signal($signal || Str), :pid($pid ?? $pid.Int !! Int), :rows($rows.Int),
-                :discarded(history-discarded($rows.Int, $limit.Int, $counted ?? $counted.Int !! Int)),
+                # The alternate screen hides the rows of the main one.
+                :discarded($alternate eq '1'
+                    || history-discarded($rows.Int, $limit.Int, $counted ?? $counted.Int !! Int)),
                 :printed($text.split("\n").head($found.key).map(* ~ "\n").join.encode('latin1')));
         }
         return Nil if $reply.stderr.decode('utf8-c8').contains("can't find pane");
@@ -481,7 +484,9 @@ capture can see it. C<truncated> is True then as well, and the first line
 returned can be the end of a line whose start was among those rows. tmux 3.7
 does not say whether it discarded any. There C<truncated> is also True when more
 than nine tenths of the history are in use, and it can miss rows when someone
-resized the pane. On every release it is True for a pane without a history.
+resized the pane. On every release it is True for a pane without a history, and
+while the pane shows the alternate screen, which hides the last rows of the
+main one.
 
 The end of a program's output can be missing from every capture, and from the
 output C<run-program> returns, when the program ends right after writing it:

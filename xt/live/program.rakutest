@@ -195,6 +195,15 @@ with-tmux(sub ($fixture) {
             is $run.output.truncated, $rows > 100, $rows > 100 ?? 'and the loss is reported' !! 'and nothing is lost';
             is text($run.output).lines[0] eq 'row 1', $rows < 100, 'as the first line shows';
         }
+        # The alternate screen covers the last rows of the main one.
+        for "\\033[?1049h", "\\033[?1049h\\033[?1049l" -> $screen {
+            my $covered = !$screen.ends-with('l');
+            my $run = $server.run-program(['/bin/sh', '-c', "i=1; while [ \$i -le 40 ]; do echo row \$i; i=\$((i + 1)); done; "
+                ~ "printf '$screen'; echo last; {shown('last')}"]);
+            is text($run.output).contains("row 40\n"), !$covered, $covered
+                ?? 'a program that ends on the alternate screen hides rows' !! 'one that left it shows them';
+            is $run.output.truncated, $covered, $covered ?? 'and that is reported' !! 'and nothing is lost';
+        }
     };
 
     subtest 'a wrapped line is one line, left out when it starts above the rows read' => {
