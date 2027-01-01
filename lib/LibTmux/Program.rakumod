@@ -131,9 +131,11 @@ my constant COMMAND-OPTION = '@libtmux-program-command';
 my constant PROGRAM-NOTE is export(:internals) = '#{' ~ PROGRAM-OPTION ~ '}';
 # Whether a pane still holds what its start put there, for tmux to answer. The command and
 # the PID tell. From 3.8 tmux names no process once a program has ended or closed its
-# terminal; the 0 is then all that tells a second run of the same command.
-my constant HOLDS = ('#{||:#{==:NOTED,},#{&&:#{==:#{' ~ COMMAND-OPTION ~ '},#{pane_start_command}},'
-    ~ '#{||:#{==:NOTED,#{pane_pid}},#{&&:#{==:#{pane_pid},},#{!=:NOTED,0}}}}}')
+# terminal; the 0 is then all that tells a second run of the same command. From 3.8a a pane
+# that was emptied has no terminal name.
+my constant HOLDS = ('#{&&:#{!=:#{pane_tty},},'
+    ~ '#{||:#{==:NOTED,},#{&&:#{==:#{' ~ COMMAND-OPTION ~ '},#{pane_start_command}},'
+    ~ '#{||:#{==:NOTED,#{pane_pid}},#{&&:#{==:#{pane_pid},},#{!=:NOTED,0}}}}}}')
     .subst('NOTED', PROGRAM-NOTE, :g);
 
 # What tmux says of a pane that holds the program.
@@ -193,16 +195,22 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
         history_size history_limit history_collected>.map({ '#{' ~ $_ ~ '}' })).List));
     my $question = Invocation.new(:argv(['list-panes', '-t', $!pane-id, '-f', self!mine, '-F', $line.format]));
     my $command = $first.defined ?? ($first but FollowedBy(($question,))) !! $question;
+    my $respawned = X::LibTmux::StaleReference.new(
+        :message('The pane of this program was respawned and holds another one'));
     my $reply;
+    my $lost = False;
     # An answer that tmux cut short is asked for again.
     for ^3 {
         $reply = $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check);
         my $text = $reply.stdout.decode('latin1');
         with $line.found($text)[0] -> $found {
             my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted) = $found.value.list;
-            X::LibTmux::StaleReference.new(
-                :message('The pane of this program was respawned and holds another one')).throw
-                unless $holds eq '1';
+            $respawned.throw unless $holds eq '1';
+            # tmux can empty a pane without a trace in it. It then reports neither the end of
+            # the program nor its process, and the process is gone. One that has only just ended
+            # looks the same once, so this is asked again.
+            $lost = $!pid.defined && !$status && !$signal && !$pid && !self!started-by-tmux($!pid);
+            next if $lost;
             return PaneState.new(:dead($dead eq '1'), :status($status ?? $status.Int !! Int),
                 :signal($signal || Str), :pid($pid ?? $pid.Int !! Int), :rows($rows.Int),
                 :discarded(history-discarded($rows.Int, $limit.Int, $counted ?? $counted.Int !! Int)),
@@ -210,6 +218,7 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
         }
         return Nil if $reply.stderr.decode('utf8-c8').contains("can't find pane");
     }
+    $respawned.throw if $lost;
     unanswered($reply, 'tmux did not say what the pane of this program holds')
 }
 
@@ -391,6 +400,11 @@ C<pane-created> hook of the pane's own then marks a second run of the same
 command. tmux runs that hook late while another hook keeps it waiting, and not
 at all when a hook other than an C<after-> one respawned the pane; such a run
 is taken for the program's once it has ended.
+
+A pane that C<respawn-pane -E> emptied is refused too. From 3.8a it has no
+terminal name; on 3.8 tmux names no process for it, and the program's is gone.
+A program that ignored the hangup when its pane was respawned or emptied runs
+on, and C<close> does not end it once the pane is refused.
 
 The pane also gets an empty C<pane-died> hook and its session an empty
 C<after-capture-pane> hook, so that no global hook respawns the pane or prints

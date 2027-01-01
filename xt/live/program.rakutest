@@ -261,8 +261,9 @@ with-tmux(sub ($fixture) {
         LEAVE .close with $watch;
         my $stranger = Proc::Async.new('/bin/sleep', '606');
         my $ended = $stranger.start;
-        LEAVE { $stranger.kill(SIGKILL); my $gone = await $ended }
-        nok $closed.clone(:pid(await $stranger.ready)).terminate, 'a PID that is not a child of tmux is not signalled';
+        LEAVE with $ended { $stranger.kill(SIGKILL); my $gone = await $ended }
+        # Refused where tmux names no process, and answered with False where it does.
+        nok (try $closed.clone(:pid(await $stranger.ready)).terminate), 'a PID that is not a child of tmux is not signalled';
         nok $ended, 'and its process still runs';
         $closed.close;
         ok $watch.wait(:timeout-ms(0)), 'close ends it';
@@ -335,6 +336,32 @@ with-tmux(sub ($fixture) {
             my $emptied = $server.start-program(['/bin/sh', '-c', 'echo mine; exec sleep 600']);
             $fixture.cmd('respawn-pane', '-k', '-E', '-t', $emptied.pane-id);
             left-alone($emptied, 'a pane emptied with respawn-pane -E');
+            # A hook that tmux runs on its own empties the pane without a pane-created hook.
+            my &empty = -> $program {
+                $fixture.cmd('set-hook', '-g', 'window-renamed', 'respawn-pane -k -E -t ' ~ $program.pane-id);
+                $fixture.cmd('rename-window', '-t', $program.pane-id, 'emptied');
+                ok eventually({ says($program, '#{pane_pid}') eq '' }), 'a hook emptied the pane';
+                $fixture.cmd('set-hook', '-gu', 'window-renamed');
+            };
+            my $over = $server.start-program(['/bin/sh', '-c', 'exit 5']);
+            is $over.wait(:timeout-ms(10_000)).exitcode, 5, 'another program ended';
+            empty($over);
+            ok eventually({ says($over, '#{pane_dead} #{pane_dead_status}') eq '0' }), 'tmux lost its status';
+            left-alone($over, 'a pane emptied after the program had ended');
+            my $ignores = $server.start-program(['/bin/sh', '-c', 'trap "" HUP; echo held; exec sleep 600']);
+            ok eventually({ text($ignores.capture).contains('held') }), 'a program that ignores the hangup runs';
+            my $alive = ExitWatch.new(:pid($ignores.pid));
+            LEAVE .close with $alive;
+            empty($ignores);
+            # 3.8 still waits for this program. From 3.8a tmux forgets it.
+            if $release.at-least(parse-tmux-version('3.8a')) {
+                left-alone($ignores, 'a pane emptied under a program that runs on');
+                run('kill', '-9', $alive.pid.Str) unless $alive.wait(:timeout-ms(0));
+            } else {
+                ok $ignores.terminate, 'terminate still reaches it on 3.8';
+                is $ignores.wait(:timeout-ms(10_000)).signal, +SIGTERM, 'and tmux reports its end';
+                $ignores.close;
+            }
         }
         is-deeply panes(), $fixture-panes, 'the daemon is as it was once the panes are removed by hand';
     };
