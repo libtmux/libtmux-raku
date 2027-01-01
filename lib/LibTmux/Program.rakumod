@@ -252,11 +252,12 @@ method !pidfd(Runtime:D $runtime, PaneState:D $state --> Int:D) {
             :message("The running program could not be opened: pidfd_open failed with errno $errno")).throw;
     }
     {
-        # What is true of the process now was true when the descriptor was opened.
+        # What is true of the process now was true when the descriptor was opened. That tmux
+        # still has it is part of the answer.
         my $running = False;
         LEAVE native-close($fd) unless $running;
         my $after = self!present($runtime);
-        $running = !$after.collected && ($after.pid // $pid) == $pid && self!started-by-tmux($pid);
+        $running = !$after.collected && ($after.pid // $pid) == $pid;
         $running ?? $fd !! -1
     }
 }
