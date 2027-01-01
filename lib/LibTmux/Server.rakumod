@@ -571,12 +571,17 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
             my @option = 'set-option', '-p', '-t', $pane;
             # tmux itself checks the pane in the step that changes it, so an answer about another
             # one changes nothing. What a global hook prints after a capture would be read as output.
-            my $start = (command(|@option, 'remain-on-exit', 'on') but FollowedBy((
-                command(|@option, 'remain-on-exit-format', ''),
+            my $options = (command(|@option, 'remain-on-exit', 'on') but FollowedBy((
                 command('set-option', '-t', $started.session-id, 'after-capture-pane', ''),
-                command('respawn-pane', '-k', '-t', $pane, |$spawn, '--', |$program),
-                |hold-program($pane), $question)))
+                command(|@option, 'remain-on-exit-format', ''))))
                 but OnlyIf(($pane, in-time(runs-placeholder($placeholder))));
+            # A hook can keep tmux waiting after an option, so the check comes again right before
+            # the respawn, with one that the options are set.
+            my $start = $options but FollowedBy(((
+                command('respawn-pane', '-k', '-t', $pane, |$spawn, '--', |$program)
+                    but FollowedBy((|hold-program($pane), $question)))
+                but OnlyIf(($pane, in-time('#{==:#{remain-on-exit}#{remain-on-exit-format},on},'
+                    ~ runs-placeholder($placeholder)))),));
             # When tmux stopped the check, nothing was started. Once a program was, the placeholder
             # is gone, so this cannot start a second one.
             my $reply;

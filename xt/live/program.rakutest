@@ -520,6 +520,20 @@ with-tmux(sub ($fixture) {
         like $fixture.cmd('show-hooks', '-gw', 'pane-died'), / 'respawn-pane' /, 'the hook is as it was';
     };
 
+    subtest 'a pane respawned during the start is left alone' => {
+        # The hook comes once, after the first option of the start.
+        $fixture.cmd('set-hook', '-g', 'after-set-option',
+            'set-hook -gu after-set-option ; respawn-pane -k /bin/sleep 606');
+        LEAVE $fixture.cmd('set-hook', '-gu', 'after-set-option');
+        my $failure = do { try $server.start-program(['/bin/sh', '-c', 'exit 3']); $! };
+        my ($name, $command) = ($fixture.cmd('list-panes', '-a', '-f', '#{m:libtmux-program-*,#{session_name}}',
+            '-F', '#{session_name} #{pane_start_command}').lines[0] // 'none none').split(' ', 2);
+        is $command, '/bin/sleep 606', 'the other program still runs';
+        ok $failure.defined && $failure.message.contains("session $name"), 'the start fails and names the session';
+        $fixture.cmd('kill-session', '-t', "=$name");
+        is-deeply panes(), $fixture-panes, 'the daemon is as it was once that is removed by hand';
+    };
+
     subtest 'a hook that fails or prints does not stop a run' => {
         for <after-new-session after-set-option after-list-panes after-capture-pane> -> $hook {
             for 'run-shell "exit 1"', 'display-message -p noise' -> $command {
@@ -541,6 +555,10 @@ with-tmux(sub ($fixture) {
         LEAVE $fixture.cmd('set-hook', '-gu', 'window-linked');
         my @runs = (^5).map: -> $status { $server.run-program(['/bin/sh', '-c', "exit $status"]).exit.exitcode };
         is-deeply @runs.List, (0, 1, 2, 3, 4), 'every run reports its own program';
+        # This one waits after every note of a start, and the program ends meanwhile.
+        $fixture.cmd('set-hook', '-g', 'after-set-option', 'run-shell "sleep 0.5"');
+        LEAVE $fixture.cmd('set-hook', '-gu', 'after-set-option');
+        is (try $server.run-program(['/bin/sh', '-c', 'exit 5']).exit.exitcode), 5, 'so does one that ends during its start';
         is-deeply panes(), $fixture-panes, 'and leaves nothing behind';
     };
 
@@ -623,40 +641,45 @@ with-tmux(sub ($fixture) {
         my $repeats = LibTmux::Server.new(:binary($wrapper.Str),
             :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS));
         LEAVE $repeats.close if $repeats.defined;
-        $fixture.cmd('new-session', '-d', '-s', 'theirs', '--', '/bin/sleep', '609');
         my &theirs = {
-            ($fixture.cmd('display-message', '-p', '-t', 'theirs:', '#{pane_id} #{pane_pid} #{pane_dead} #{pane_start_command}'),
-                $fixture.cmd('show-options', '-p', '-t', 'theirs:'), $fixture.cmd('show-options', '-t', 'theirs:')).join
+            (try ($fixture.cmd('display-message', '-p', '-t', 'theirs:', '#{pane_id} #{pane_pid} #{pane_dead} #{pane_start_command}'),
+                $fixture.cmd('show-options', '-p', '-t', 'theirs:'), $fixture.cmd('show-options', '-t', 'theirs:')).join) // 'gone'
         };
-        my $before = theirs();
         my &left = {
             $fixture.cmd('list-panes', '-a', '-f', '#{m:libtmux-program-*,#{session_name}}',
                 '-F', '#{session_name} #{pane_start_command}').lines.List
         };
+        my $before;
+        my &again-with = -> $questions {
+            $fixture.cmd('kill-session', '-t', "=$_") for left().map(*.words[0]).unique;
+            try $fixture.cmd('kill-session', '-t', '=theirs');
+            $fixture.cmd('new-session', '-d', '-s', 'theirs', '--', '/bin/sleep', '609');
+            $before = theirs();
+            $plan.spurt("theirs: $questions");
+        };
 
-        $plan.spurt('theirs: creation=once');
+        again-with('creation=once');
         is (try $repeats.run-program(['/bin/sh', '-c', 'exit 3']).exit.exitcode), 3, 'the creation: the program runs';
         is theirs(), $before, 'the creation: the other program still runs';
         is-deeply left(), (), 'the creation: nothing is left';
 
-        $plan.spurt('theirs: creation=once lookup=always');
+        again-with('creation=once lookup=always');
         my $refused = do { try $repeats.start-program(['/bin/sh', '-c', 'exit 3']); $! };
         is theirs(), $before, 'the lookup: the other program still runs';
         is left().elems, 1, 'the lookup: one session is left';
-        my ($name, $held) = (left()[0] // '').split(' ', 2);
+        my ($name, $held) = (left()[0] // 'none none').split(' ', 2);
         ok $held.contains('sleep 2147483647'), 'the lookup: no program was started in it';
         is $refused.?kind, 'cleanup', 'the lookup: the start says that it may have left something';
         ok $refused.defined && $refused.message.contains("its session $name may be left"), 'the lookup: and names it';
-        $fixture.cmd('kill-session', '-t', "=$name");
 
         # Here the start fails before it has a program, and the pane it knows is not its own.
-        $plan.spurt('theirs: creation=claimed');
+        again-with('creation=claimed');
         my $claimed = do { try $repeats.start-program(['/bin/sh', '-c', 'exit 3']); $! };
         is theirs(), $before, 'a wrong answer: the other program still runs, with its options';
-        $name = (left()[0] // '').words[0] // '';
+        $name = (left()[0] // 'none').words[0];
         ok $claimed.defined && $claimed.message.contains("its session $name may be left"),
             'a wrong answer: the start names what it left';
-        $fixture.cmd('kill-session', '-t', "=$name") if $name;
+        again-with('');
 
         # The other pane is now one that a start has noted.
         my $other = $server.start-program(['/bin/sh', '-c', 'exit 9']);

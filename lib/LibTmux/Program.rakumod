@@ -235,13 +235,16 @@ my class PaneState {
 #| releases always name the process. tmux runs no such hook for a respawn inside another
 #| hook, so the pane-died hook notes a second end. Both keep a global one off the pane.
 #| tmux can stop a note like any other format, so notes that do not fit the pane are made twice.
+#| A hook can keep tmux waiting in between until the program has ended, and from 3.8 tmux then
+#| names no process; the PID that was noted stays.
 sub hold-program(PaneId:D $pane --> List:D) is export(:internals) {
     my &option = -> *@rest { Invocation.new(:argv(['set-option', '-p', |@rest])) };
+    my $pid = '#{?#{pane_pid},#{pane_pid},' ~ PROGRAM-NOTE ~ '}';
     my &notes = {
-        option('-F', '-t', $pane, PROGRAM-OPTION, '#{pane_pid}')
+        option('-F', '-t', $pane, PROGRAM-OPTION, $pid)
             but FollowedBy((option('-F', '-t', $pane, COMMAND-OPTION, COMMAND),))
     };
-    my $noted = in-time('#{==:' ~ PROGRAM-NOTE ~ '#{' ~ COMMAND-OPTION ~ '},#{pane_pid}' ~ COMMAND ~ '}');
+    my $noted = in-time('#{==:' ~ PROGRAM-NOTE ~ '#{' ~ COMMAND-OPTION ~ '},' ~ $pid ~ COMMAND ~ '}');
     (notes(), notes() but OnlyIf(($pane, $noted, '')),
      option('-q', '-t', $pane, 'pane-created', option('-t', $pane, PROGRAM-OPTION, '0').source),
      option('-t', $pane, 'pane-died', (
