@@ -24,7 +24,8 @@ class Exit {
 class Output {
     #| Newest history and screen text as tmux renders it in UTF-8, one line for each line written.
     has Blob:D $.bytes is required;
-    #| Whether the pane held lines or bytes older than the ones in C<bytes>.
+    #| Whether the pane held lines or bytes older than the ones in C<bytes>, or tmux had
+    #| discarded rows of its history.
     has Bool:D $.truncated = False;
 }
 
@@ -66,13 +67,14 @@ sub program-exit(Int $status, Str $signal --> Exit) is export(:internals) {
 
 #| Keep the newest lines and bytes of one capture and say whether any were dropped.
 #| C<:older> says the pane holds rows above the capture, so its first line may be the end of one.
-sub bounded-output(Blob:D $captured, Positive:D $max-lines, Positive:D $max-bytes,
-                   Bool:D :$older = False --> Output:D) is export(:internals) {
+#| C<:discarded> says tmux dropped rows before the capture.
+sub bounded-output(Blob:D $captured, Positive:D $max-lines, Positive:D $max-bytes, Bool:D :$older = False,
+                   Bool:D :$discarded = False --> Output:D) is export(:internals) {
     my @lines = $captured.decode('latin1').split("\n");
     # A capture pads the screen with empty lines below the last one written.
     @lines.pop while @lines && !@lines[*-1].chars;
     @lines.shift if $older && @lines;
-    my $truncated = $older || @lines.elems > $max-lines;
+    my $truncated = $older || $discarded || @lines.elems > $max-lines;
     @lines = @lines.tail($max-lines) if @lines.elems > $max-lines;
     my $bytes = Blob.new((@lines.map(* ~ "\n").join).encode('latin1').list);
     if $bytes.elems > $max-bytes {
@@ -80,6 +82,13 @@ sub bounded-output(Blob:D $captured, Positive:D $max-lines, Positive:D $max-byte
         $truncated = True;
     }
     Output.new(:$bytes, :$truncated)
+}
+
+#| Whether tmux may have dropped rows at the history limit. It counts them from 3.8. Before
+#| that it does not say, but it drops a tenth of the limit at a time, so a history that is
+#| further below the limit is whole. Without a history nothing tells.
+sub history-discarded(Count:D $rows, Count:D $limit, Int $counted --> Bool:D) is export(:internals) {
+    !$limit || ($counted.defined ?? $counted > 0 !! $rows > $limit - max(1, $limit div 10))
 }
 
 #| One line of values to ask tmux for, and to find again in the reply. A user's hook can print
@@ -130,6 +139,7 @@ my class PaneState {
     has Str $.signal;
     has Int $.pid;
     has Int:D $.rows is required;
+    has Bool:D $.discarded is required;
     #| What the command before the question printed.
     has Blob:D $.printed is required;
     # Whether tmux has collected the program. Until it has, no other process can get its PID.
@@ -175,7 +185,7 @@ method !mine(--> Str:D) { '#{==:#{pane_id},' ~ $!pane-id ~ '}' }
 # longer exists. A pane that was respawned is refused.
 method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation :$cancel = Cancellation) {
     my $line = ReplyLine.new(:formats((HOLDS, |<pane_dead pane_dead_status pane_dead_signal pane_pid
-        history_size>.map({ '#{' ~ $_ ~ '}' })).List));
+        history_size history_limit history_collected>.map({ '#{' ~ $_ ~ '}' })).List));
     my $question = Invocation.new(:argv(['list-panes', '-t', $!pane-id, '-f', self!mine, '-F', $line.format]));
     my $command = $first.defined ?? ($first but FollowedBy(($question,))) !! $question;
     my $reply;
@@ -184,12 +194,13 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
         $reply = $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check);
         my $text = $reply.stdout.decode('latin1');
         with $line.found($text)[0] -> $found {
-            my ($holds, $dead, $status, $signal, $pid, $rows) = $found.value.list;
+            my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted) = $found.value.list;
             X::LibTmux::StaleReference.new(
                 :message('The pane of this program was respawned and holds another one')).throw
                 unless $holds eq '1';
             return PaneState.new(:dead($dead eq '1'), :status($status ?? $status.Int !! Int),
                 :signal($signal || Str), :pid($pid ?? $pid.Int !! Int), :rows($rows.Int),
+                :discarded(history-discarded($rows.Int, $limit.Int, $counted ?? $counted.Int !! Int)),
                 :printed($text.split("\n").head($found.key).map(* ~ "\n").join.encode('latin1')));
         }
         return Nil if $reply.stderr.decode('utf8-c8').contains("can't find pane");
@@ -275,7 +286,7 @@ method capture(Positive:D :$max-lines = 2000,
             'capture-pane', '-p', '-J', '-t', $!pane-id, '-S', (-$rows).Str]))));
         # Rows above the capture may hold the start of its first line.
         bounded-output($state.printed, $max-lines, $max-bytes,
-            :older($state.rows > $rows))
+            :older($state.rows > $rows), :discarded($state.discarded))
     })
 }
 
@@ -399,8 +410,11 @@ C<truncated> is True when the pane held lines or bytes older than the ones
 returned.
 
 tmux discards history beyond the C<history-limit> option, row by row, before a
-capture can see it. C<truncated> does not report those rows, and the first line
-returned can be the end of a line whose start was among them.
+capture can see it. C<truncated> is True then as well, and the first line
+returned can be the end of a line whose start was among those rows. tmux 3.7
+does not say whether it discarded any. There C<truncated> is also True when more
+than nine tenths of the history are in use, and it can miss rows when someone
+resized the pane. On every release it is True for a pane without a history.
 
 The end of a program's output can be missing from every capture, and from the
 output C<run-program> returns, when the program ends right after writing it:

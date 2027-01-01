@@ -166,6 +166,19 @@ with-tmux(sub ($fixture) {
         ok $bytes.truncated, 'dropped bytes are reported';
     };
 
+    subtest 'rows that tmux discarded at the history limit are reported' => {
+        my $limit = $fixture.cmd('show-options', '-gv', 'history-limit').trim;
+        $fixture.cmd('set-option', '-g', 'history-limit', '100');
+        LEAVE $fixture.cmd('set-option', '-g', 'history-limit', $limit);
+        for 40, 300 -> $rows {
+            my $run = $server.run-program(['/bin/sh', '-c',
+                "i=1; while [ \$i -le $rows ]; do echo row \$i; i=\$((i + 1)); done; " ~ shown("row $rows")]);
+            is text($run.output).lines[*-1], "row $rows", "$rows rows: the last one is there";
+            is $run.output.truncated, $rows > 100, $rows > 100 ?? 'and the loss is reported' !! 'and nothing is lost';
+            is text($run.output).lines[0] eq 'row 1', $rows < 100, 'as the first line shows';
+        }
+    };
+
     subtest 'a wrapped line is one line, left out when it starts above the rows read' => {
         my $long = 'x' x 54;
         my $print = 'i=1; while [ $i -le 30 ]; do printf "line%02d' ~ $long ~ '\n" $i; i=$((i + 1)); done; '

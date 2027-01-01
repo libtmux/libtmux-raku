@@ -32,6 +32,19 @@ subtest 'a capture keeps the newest lines and bytes' => {
     my $older = bounded-output($screen, 3, 100, :older);
     is $older.bytes.decode, "two\nthree\n", 'a first line that may start above the capture is left out';
     ok $older.truncated, 'rows above the capture are reported even inside the line bound';
+    my $discarded = bounded-output($screen, 3, 100, :discarded);
+    is $discarded.bytes.decode, "one\ntwo\nthree\n", 'rows tmux dropped leave the capture as it is';
+    ok $discarded.truncated, 'and are reported';
+};
+
+subtest 'rows that tmux may have dropped at the history limit' => {
+    ok history-discarded(97, 100, 180), 'tmux 3.8 counts them';
+    nok history-discarded(100, 100, 0), 'and says when there are none';
+    ok history-discarded(91, 100, Int), 'before 3.8 a history within a tenth of the limit may have lost some';
+    nok history-discarded(90, 100, Int), 'and a shorter one has lost none';
+    ok history-discarded(5, 5, Int), 'a limit below ten loses one row at a time';
+    nok history-discarded(4, 5, Int), 'so a shorter history is whole';
+    ok history-discarded(0, 0, 0), 'a pane without a history cannot tell';
 };
 
 subtest 'an answer is found by its own line' => {
