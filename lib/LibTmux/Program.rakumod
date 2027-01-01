@@ -219,6 +219,13 @@ method !present(Runtime:D $runtime, *%options --> PaneState:D) {
         :message('The pane of this program no longer exists')).throw
 }
 
+# Whether tmux started the process and has not collected it; after that its PID can go to
+# another process.
+method !started-by-tmux(Int:D $pid --> Bool:D) {
+    my $stat = try "/proc/$pid/stat".IO.slurp;
+    so $stat && $stat.substr($stat.rindex(')') + 1).words[1] eq $!incarnation.pid.Str
+}
+
 # A descriptor for the running program, or -1 when it has already exited.
 method !pidfd(Runtime:D $runtime, PaneState:D $state --> Int:D) {
     return -1 if $state.collected;
@@ -236,11 +243,11 @@ method !pidfd(Runtime:D $runtime, PaneState:D $state --> Int:D) {
             :message("The running program could not be opened: pidfd_open failed with errno $errno")).throw;
     }
     {
-        # A program tmux had not collected by now proves the descriptor is not a recycled PID.
+        # What is true of the process now was true when the descriptor was opened.
         my $running = False;
         LEAVE native-close($fd) unless $running;
         my $after = self!present($runtime);
-        $running = !$after.collected && ($after.pid // $pid) == $pid;
+        $running = !$after.collected && ($after.pid // $pid) == $pid && self!started-by-tmux($pid);
         $running ?? $fd !! -1
     }
 }

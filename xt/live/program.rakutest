@@ -259,6 +259,11 @@ with-tmux(sub ($fixture) {
         my $closed = detach();
         my $watch = ExitWatch.new(:pid($closed.pid));
         LEAVE .close with $watch;
+        my $stranger = Proc::Async.new('/bin/sleep', '606');
+        my $ended = $stranger.start;
+        LEAVE { $stranger.kill(SIGKILL); my $gone = await $ended }
+        nok $closed.clone(:pid(await $stranger.ready)).terminate, 'a PID that is not a child of tmux is not signalled';
+        nok $ended, 'and its process still runs';
         $closed.close;
         ok $watch.wait(:timeout-ms(0)), 'close ends it';
     };
