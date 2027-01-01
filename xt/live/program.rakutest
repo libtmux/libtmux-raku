@@ -485,16 +485,19 @@ with-tmux(sub ($fixture) {
     };
 
     subtest 'an answer that tmux cuts short is asked for again' => {
-        # This stand-in drops the end of the first answer to each command, as tmux 3.7 can.
+        # This stand-in drops the end of the first answer to each question, as tmux 3.7 can.
         my $wrapper = $fixture.directory.add('cuts-answers');
         my $cut = $fixture.directory.add('cuts-answers.done');
         LEAVE { .unlink if .defined && .e for $wrapper, $cut }
         write-wrapper($wrapper, q:to/RAKU/, :$binary, :cut($cut.Str));
             my $command = <new-session respawn-pane list-panes>.first(-> $name { @*ARGS.first(*.contains($name)).defined });
+            # The mark tells the questions of one command apart; one that is repeated keeps it.
+            my $question;
+            $question = "$command $0" if $command.defined && @*ARGS.join(' ') ~~ / ('LTM1-' <xdigit>+) '/' /;
             my $done = $cut.IO.e ?? $cut.IO.lines.Set !! Set.new;
-            exec-program($binary, |@*ARGS) if !$command.defined || $done{$command};
+            exec-program($binary, |@*ARGS) if !$question.defined || $done{$question};
             my $answer = run($binary, |@*ARGS, :out).out.slurp(:close);
-            $cut.IO.spurt("$command\n", :append);
+            $cut.IO.spurt("$question\n", :append);
             print $answer.trim-trailing.chop(6) ~ "\n";
             RAKU
         my $cuts = LibTmux::Server.new(:binary($wrapper.Str),
@@ -503,7 +506,10 @@ with-tmux(sub ($fixture) {
         my $run;
         lives-ok { $run = $cuts.run-program(['/bin/sh', '-c', 'exit 3']) }, 'the run ends';
         is $run.?exit.?exitcode, 3, 'with the status of its program';
-        is-deeply $cut.lines.sort.List, <list-panes new-session respawn-pane>, 'and each answer was cut once';
+        my $asked = $cut.lines.map(*.words[0]).Bag;
+        is "$asked<new-session> $asked<respawn-pane>", '1 1', 'the answers of the start were cut';
+        # The session by its name, the start, the wait, the capture and the removal.
+        cmp-ok $asked<list-panes>, '>=', 5, 'and so was the first answer to each question about the pane';
         is-deeply panes(), $fixture-panes, 'no session is left behind';
     };
 
