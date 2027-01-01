@@ -158,18 +158,18 @@ with-tmux(sub ($fixture) {
         # A shell on the way would drop the first three and change the others.
         my %value = 'spring.profiles.active' => 'dots', '1A' => 'digit', 'a-b' => 'hyphen',
             'IFS' => 'x', 'OPTIND' => '7', 'PPID' => 'parent';
-        my $names = %value.keys.sort.List;
+        my @names = %value.keys.sort;
         my $print = 'say "$_=", (%*ENV{$_} // "missing").Str.raku for @*ARGS; sleep 600';
-        my $expected = $names.map({ "$_={%value{$_}.raku}\n" }).join;
+        my $expected = @names.map({ "$_={%value{$_}.raku}\n" }).join;
         my &printed = -> *%options {
-            my $program = $server.start-program([$*EXECUTABLE.Str, '-e', $print, |$names], |%options);
+            my $program = $server.start-program([$*EXECUTABLE.Str, '-e', $print, |@names], |%options);
             LEAVE $program.close;
-            eventually({ text($program.capture).contains("\n$names[*-1]=") }, :limit-ms(STAND-IN-MS));
+            eventually({ text($program.capture).contains("\n@names[*-1]=") }, :limit-ms(STAND-IN-MS));
             text($program.capture)
         };
         is printed(:environment(%value)), $expected, 'a name that no shell accepts reaches it through the option';
         $fixture.cmd('set-environment', '-g', .key, .value) for %value.pairs;
-        LEAVE { $fixture.cmd('set-environment', '-gu', $_) for $names }
+        LEAVE { $fixture.cmd('set-environment', '-gu', $_) for @names }
         is printed(), $expected, 'and through the environment of tmux';
         my $assigns = $fixture.directory.add('name=value');
         LEAVE $assigns.unlink if $assigns.defined && $assigns.e;
