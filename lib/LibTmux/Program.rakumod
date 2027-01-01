@@ -491,10 +491,10 @@ terminal. A second C<close>, or one after the daemon stopped, does nothing. A
 handle that is never closed leaves its session in the daemon.
 
 The session a start creates is named C<libtmux-program->, then the process ID
-of the caller, a hyphen and eight hexadecimal digits. A start that fails removes
-its session, but one that never got tmux's reply to the creation has no handle
-to remove it with and can leave the session behind, running C<sleep>. This
-lists every such session, and the process ID in a name says whose it was:
+of the caller, a hyphen and eight hexadecimal digits. A start that fails or is
+cancelled finds its pane by that name and removes it. When tmux does not answer
+that either, the session stays behind, running C<sleep>. This lists every such
+session, and the process ID in a name says whose it was:
 
 =begin code :lang<console>
 $ tmux list-sessions -f '#{m:libtmux-program-*,#{session_name}}'
