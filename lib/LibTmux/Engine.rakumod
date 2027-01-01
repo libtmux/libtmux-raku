@@ -89,7 +89,9 @@ class Endpoint is export {
             .map({ .chars ~ ':' ~ $_ }).join('|');
         self.bless(:binary($bin), :socket-name($name), :socket-path($path),
             :config-file($config), :environment(%copy.Map), :cwd($directory),
-            :argv(@argv.map({ $_<> }).List), :$key)
+            # Without `eager` the first reader builds the list, and two threads that read it
+            # together can each lose arguments, such as the one that names the server.
+            :argv(@argv.map({ $_<> }).eager.List), :$key)
     }
 
     #| Rebuild derived argv and identity when copying configuration.

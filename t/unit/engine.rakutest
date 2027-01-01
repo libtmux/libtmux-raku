@@ -30,6 +30,21 @@ subtest 'endpoint configuration fixes command scope and environment' => {
         X::LibTmux::Command, :kind<argument>, 'nested environment values remain singular strings';
 };
 
+subtest 'threads that first read an endpoint together see every argument' => {
+    my @wrong = (^300).map({
+        my $endpoint = Endpoint.new(:socket-name<unit>, :environment(Map.new));
+        my atomicint $ready = 0;
+        my @read = (^3).map({ start {
+            # Spinning lets all three go at the same moment.
+            $ready⚛++;
+            Nil until ⚛$ready == 3;
+            (|$endpoint.argv, 'list-sessions').join(' ')
+        } });
+        |(await @read).grep(* ne 'tmux -u -L unit list-sessions')
+    });
+    is @wrong.elems, 0, 'no command line lost the socket it names';
+};
+
 subtest 'default socket selection honors environment precedence and overrides' => {
     my $abs = Endpoint.new(:environment(%(LIBTMUX_SOCKET_PATH => '/tmp/env.sock')));
     is $abs.socket-path, '/tmp/env.sock', 'LIBTMUX_SOCKET_PATH sets socket-path';
