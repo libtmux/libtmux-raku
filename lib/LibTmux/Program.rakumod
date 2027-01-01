@@ -632,10 +632,10 @@ The session a start creates is named C<libtmux-program->, then the process ID
 of the caller, a hyphen and eight hexadecimal digits. A start that fails or is
 cancelled finds its pane by that name and removes it. A pane is changed or
 removed only while tmux finds the command of this start in it, so a wrong or
-unfinished answer never costs another pane. When the start cannot tell that its
-own pane is gone, it throws L<C<X::LibTmux::Command>|rakudoc:LibTmux::Exceptions>
-of kind C<cleanup>, which names the session that may stay behind. This lists
-every such session, and the process ID in a name says whose it was:
+unfinished answer changes no other pane. When the start cannot tell that its
+own pane is gone, it throws C<X::LibTmux::Command> of kind C<cleanup>, which
+names the session that may stay behind. This lists every such session, and the
+process ID in a name says whose it was:
 
 =begin code :lang<console>
 $ tmux list-sessions -f '#{m:libtmux-program-*,#{session_name}}'
@@ -656,7 +656,7 @@ because C<env> would not take such a name for a program.
 Arguments, directory and environment travel in one tmux command, which has to
 fit in the C<max-command-bytes> of the Server. By default that leaves room for
 about 9 KB of plain text, and for less when it has many quotes. A longer one
-is refused with L<C<X::LibTmux::Command>|rakudoc:LibTmux::Exceptions>.
+is refused with C<X::LibTmux::Command>.
 
 A program that cannot be executed is reported as an exit, the same for a
 program of one element and of several: status 127 when it is not found and 126
