@@ -19,15 +19,16 @@
   a list of literal arguments in a session the call creates. `start-program`
   hands back a `Program`, which waits for the exit status or signal, reads
   bounded output, sends a signal and removes only what the start created. A
-  pane that something else respawns is refused and left alone, and a global
-  `pane-died` hook does not run for the program's pane. `run-program` does all
-  of that in one call and hands back a `Completion`: the exit and the output.
-  The program run needs tmux 3.7 or newer; an older daemon is refused with
-  `X::LibTmux::Unsupported` before anything is created. The end of a program's
-  output can be missing when the program ends right after writing it; the exit
-  status and signal are exact. The session is named `libtmux-program-`, the PID
-  of the caller and eight hexadecimal digits. A program that cannot be executed
-  ends with status 127 or 126.
+  pane that something else respawns is refused and left alone. Global
+  `pane-created`, `pane-died` and `after-capture-pane` hooks do not run for the
+  program. `run-program` does all of that in one call and hands back a
+  `Completion`: the exit and the output. The program run needs tmux 3.7 or
+  newer; an older daemon is refused with `X::LibTmux::Unsupported` before
+  anything is created. The end of a program's output can be missing when the
+  program ends right after writing it; the exit status and signal are exact.
+  The session is named `libtmux-program-`, the PID of the caller and eight
+  hexadecimal digits. A program that cannot be executed ends with status 127 or
+  126.
 - Add the `run-program.raku` example, with a README section and a native
   guide section that quote it.
 - Add `capabilities.json`, generated from the capability registry, with the
