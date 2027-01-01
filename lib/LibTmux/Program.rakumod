@@ -124,12 +124,16 @@ my role FollowedBy is export(:internals) {
     method source(--> Str:D) { (callsame(), |$!next-commands.map(*.source)).join(' ; ') }
 }
 
-# The pane option names the program's PID, and 0 once the pane has been respawned.
+# What a start notes in its pane: the PID of the program, which becomes 0 when the pane is
+# respawned, and the command tmux ran.
 my constant PROGRAM-OPTION = '@libtmux-program';
+my constant COMMAND-OPTION = '@libtmux-program-command';
 my constant PROGRAM-NOTE is export(:internals) = '#{' ~ PROGRAM-OPTION ~ '}';
-# Whether a pane still holds what its start put there, for tmux to answer. From 3.8 tmux
-# names no process once a program has ended or closed its terminal; the option then decides.
-my constant HOLDS = '#{||:#{==:NOTED,},#{||:#{==:NOTED,#{pane_pid}},#{&&:#{==:#{pane_pid},},#{!=:NOTED,0}}}}'
+# Whether a pane still holds what its start put there, for tmux to answer. The command and
+# the PID tell. From 3.8 tmux names no process once a program has ended or closed its
+# terminal; the 0 is then all that tells a second run of the same command.
+my constant HOLDS = ('#{||:#{==:NOTED,},#{&&:#{==:#{' ~ COMMAND-OPTION ~ '},#{pane_start_command}},'
+    ~ '#{||:#{==:NOTED,#{pane_pid}},#{&&:#{==:#{pane_pid},},#{!=:NOTED,0}}}}}')
     .subst('NOTED', PROGRAM-NOTE, :g);
 
 # What tmux says of a pane that holds the program.
@@ -152,6 +156,7 @@ my class PaneState {
 sub hold-program(PaneId:D $pane --> List:D) is export(:internals) {
     my &option = -> *@rest { Invocation.new(:argv(['set-option', '-p', |@rest])) };
     (option('-F', '-t', $pane, PROGRAM-OPTION, '#{pane_pid}'),
+     option('-F', '-t', $pane, COMMAND-OPTION, '#{pane_start_command}'),
      option('-q', '-t', $pane, 'pane-created', option('-t', $pane, PROGRAM-OPTION, '0').source),
      option('-t', $pane, 'pane-died', '')).List
 }
@@ -372,11 +377,13 @@ with another program, with the same one or with none, C<wait>, C<capture> and
 C<terminate> throw an X::LibTmux::StaleReference, and C<close> leaves the pane
 and what it holds alone. That also holds after the new program has ended.
 
-To tell, a start notes the PID in the option C<@libtmux-program> of its pane.
-From 3.8 tmux names no process once a program has ended, and a C<pane-created>
-hook of the pane's own then marks a respawn. tmux does not run that hook when a
-hook other than an C<after-> one respawned the pane; what that started is taken
-for the program once it has ended.
+To tell, a start notes the PID and the command in the options
+C<@libtmux-program> and C<@libtmux-program-command> of its pane, and tmux
+compares them. From 3.8 tmux names no process once a program has ended, and a
+C<pane-created> hook of the pane's own then marks a second run of the same
+command. tmux runs that hook late while another hook keeps it waiting, and not
+at all when a hook other than an C<after-> one respawned the pane; such a run
+is taken for the program's once it has ended.
 
 The pane also gets an empty C<pane-died> hook and its session an empty
 C<after-capture-pane> hook, so that no global hook respawns the pane or prints

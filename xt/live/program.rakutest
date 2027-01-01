@@ -305,6 +305,14 @@ with-tmux(sub ($fixture) {
         ok eventually({ says($again, '#{pane_dead} #{pane_dead_status}') eq '1 5' }), 'the same command ran again';
         left-alone($again, 'the same command run again');
 
+        # tmux runs this hook on its own, where a respawn fires no pane-created hook.
+        my $hooked = $server.start-program(['/bin/sleep', '600']);
+        $fixture.cmd('set-hook', '-g', 'window-renamed', 'respawn-pane -k -t ' ~ $hooked.pane-id ~ ' /bin/sh -c "exit 9"');
+        $fixture.cmd('rename-window', '-t', $hooked.pane-id, 'renamed');
+        ok eventually({ says($hooked, '#{pane_dead} #{pane_dead_status}') eq '1 9' }), 'a hook ran another program';
+        $fixture.cmd('set-hook', '-gu', 'window-renamed');
+        left-alone($hooked, 'another program that a hook started');
+
         my $file = $fixture.directory.add('replacement-detached');
         LEAVE $file.unlink if $file.defined && $file.e;
         my $detached = $server.start-program(['/bin/sleep', '600']);
