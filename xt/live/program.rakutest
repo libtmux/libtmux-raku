@@ -618,6 +618,12 @@ with-tmux(sub ($fixture) {
         $early.cancel;
         throws-like { await $created }, X::LibTmux::Command, :kind<cancelled>, 'its cancellation is reported as well';
         is-deeply panes(), $fixture-panes, 'and its session is removed';
+        my $closing = LibTmux::Server.new(:$binary, :socket-path($fixture.socket-path.Str));
+        my $unfinished = $closing.start-program-async(['/bin/sleep', '606']);
+        ok eventually({ panes().elems > $fixture-panes.elems }), 'a fourth start has its session';
+        $closing.close;
+        throws-like { await $unfinished }, X::LibTmux::Command, :kind<closed>, 'its server is closed meanwhile';
+        is-deeply panes(), $fixture-panes, 'and its session is removed too';
     };
 
     subtest 'the session a start creates is found by its name' => {
@@ -690,6 +696,28 @@ with-tmux(sub ($fixture) {
         is $output, "shown\n", 'and is whole';
         $program.close;
         is-deeply panes(), $fixture-panes, 'close removes the pane from both sessions';
+    };
+
+    subtest 'an interrupt during the cleanup does not keep the pane' => {
+        # The terminal sends it to the clients as well. This stand-in is stopped before it asks.
+        my $wrapper = $fixture.directory.add('interrupted');
+        my $stopped = $fixture.directory.add('interrupted.done');
+        LEAVE { .unlink if .defined && .e for $wrapper, $stopped }
+        write-wrapper($wrapper, q:to/RAKU/, :$binary, :stopped($stopped.Str));
+            if @*ARGS.first(*.contains('kill-pane')).defined && $stopped.IO.e.not {
+                $stopped.IO.spurt('');
+                run 'kill', '-INT', $*PID.Str;
+                sleep 60;
+            }
+            exec-program($binary, |@*ARGS);
+            RAKU
+        my $interrupted = LibTmux::Server.new(:binary($wrapper.Str),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS));
+        LEAVE $interrupted.close if $interrupted.defined;
+        throws-like { $interrupted.run-program(['/bin/sleep', '600'], :timeout-ms(200)) },
+            X::LibTmux::Command, :kind<timeout>, 'the run reports its deadline alone';
+        ok $stopped.e, 'the first removal was interrupted';
+        is-deeply panes(), $fixture-panes, 'and the pane is gone';
     };
 
     subtest 'a run that cannot remove its program says so' => {

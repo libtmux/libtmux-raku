@@ -80,6 +80,17 @@ sub in-turn(&body) is export(:internals) {
     $value
 }
 
+#| Ask tmux, and ask again when an interrupt stopped the client: one from the terminal goes
+#| to the clients of a caller as well. Only for what is safe to repeat.
+sub uninterrupted(&ask) is export(:internals) {
+    my $reply;
+    for ^20 {
+        $reply = in-turn(&ask);
+        last unless $reply.signal == SIGINT;
+    }
+    $reply
+}
+
 #| Read pane_dead_status and pane_dead_signal; undefined until tmux records either.
 sub program-exit(Int $status, Str $signal --> Exit) is export(:internals) {
     return Exit.new(:signal(signal-number($signal))) if $signal.defined;
@@ -228,7 +239,7 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
     my $lost = False;
     # An answer that tmux cut short is asked for again.
     for ^3 {
-        $reply = in-turn({ $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check) });
+        $reply = uninterrupted({ $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check) });
         my $text = $reply.stdout.decode('latin1');
         with $line.found($text)[0] -> $found {
             my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted, $alternate)
@@ -387,7 +398,7 @@ method close(--> Nil) is single-operation {
             }
             LEAVE native-close($fd) if $fd >= 0;
             # tmux checks and removes in one step, so a pane respawned until then stays.
-            in-turn({ $runtime.execute(Invocation.new(:argv(['if-shell', '-F', '-t', $!pane-id,
+            uninterrupted({ $runtime.execute(Invocation.new(:argv(['if-shell', '-F', '-t', $!pane-id,
                 '#{&&:' ~ self!mine ~ ',' ~ HOLDS ~ '}',
                 Invocation.new(:argv(['kill-pane', '-t', $!pane-id])).source])),
                 :incarnation($!incarnation), :!check) });
@@ -523,7 +534,9 @@ kills one that has not ended after a second. Only the program itself is watched
 and killed. A process it started can outlive C<close>: one that ignores the
 hangup, even in the same session, and one that left the program's session or
 terminal. A second C<close>, or one after the daemon stopped, does nothing. A
-handle that is never closed leaves its session in the daemon.
+handle that is never closed leaves its session in the daemon, and so does a
+caller that an interrupt ends. One that catches C<SIGINT> and fires the
+C<:cancel> of its run has the session removed, also when more interrupts come.
 
 The session a start creates is named C<libtmux-program->, then the process ID
 of the caller, a hyphen and eight hexadecimal digits. A start that fails or is

@@ -565,7 +565,10 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
             # tmux can have created the session although its client was stopped. The handle
             # without a PID removes what a start that failed left in its own pane.
             if $lookup.defined && !$started.defined {
-                my $left = try in-turn({ $!runtime.execute($lookup, :incarnation($identity), :!check) });
+                # This Server can be closing, so the question has a runtime of its own.
+                my $runtime = Runtime.new(:endpoint($!runtime.endpoint));
+                my $left = try uninterrupted({ $runtime.execute($lookup, :incarnation($identity), :!check) });
+                $runtime.close;
                 $started = handle($_) with $left.defined ?? answers($ids, $left)[0] !! Nil;
             }
             remove-after($started, $failure, 'The start failed') if $started.defined;
