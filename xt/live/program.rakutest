@@ -452,6 +452,38 @@ with-tmux(sub ($fixture) {
         $fixture.cmd('kill-session', '-t', '=' ~ @left[0].words[0]);
     };
 
+    subtest 'a hook that brings panes of someone else into the session keeps them' => {
+        # Without the answer to the creation, the pane is looked up in the session.
+        my $wrapper = $fixture.directory.add('loses-creation');
+        LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
+        write-wrapper($wrapper, q:to/RAKU/, :$binary);
+            exec-program($binary, |@*ARGS) unless @*ARGS.first(*.contains('new-session')).defined;
+            run($binary, |@*ARGS, :out).out.slurp(:close);
+            RAKU
+        my $loses = LibTmux::Server.new(:binary($wrapper.Str),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS));
+        LEAVE $loses.close if $loses.defined;
+        for 'the answer', $server, 'no answer', $loses -> $with, $through {
+            for 'link-window -d -s theirs:logs', 'join-pane -d -s theirs:logs.1' -> $hook {
+                $fixture.cmd('new-session', '-d', '-s', 'theirs', '-n', 'logs', '--', '/bin/sleep', '607');
+                $fixture.cmd('split-window', '-d', '-t', 'theirs:logs', '--', '/bin/sleep', '608');
+                my &theirs = {
+                    $fixture.cmd('list-panes', '-a', '-f', '#{m:*sleep 60[78]*,#{pane_start_command}}',
+                        '-F', '#{pane_id} #{pane_pid} #{pane_dead}').lines.unique.sort.List
+                };
+                my $before = theirs();
+                $fixture.cmd('set-hook', '-g', 'after-new-session', $hook);
+                my $run = try $through.run-program(['/bin/sh', '-c', 'exit 3']);
+                $fixture.cmd('set-hook', '-gu', 'after-new-session');
+                is $run.?exit.?exitcode, 3, "$with, {$hook.words[0]}: the run reports its own program";
+                is-deeply theirs(), $before, "$with, {$hook.words[0]}: the other programs still run";
+                $fixture.cmd('kill-session', '-t', "=$_")
+                    for $fixture.cmd('list-sessions', '-F', '#{session_name}').lines.grep(* ne 'fixture');
+            }
+        }
+        is-deeply panes(), $fixture-panes, 'the daemon is as it was';
+    };
+
     subtest 'an answer that tmux cuts short is asked for again' => {
         # This stand-in drops the end of the first answer to each command, as tmux 3.7 can.
         my $wrapper = $fixture.directory.add('cuts-answers');
@@ -510,6 +542,16 @@ with-tmux(sub ($fixture) {
         throws-like { await $start }, X::LibTmux::Command, :kind<cancelled>, 'its cancellation is reported';
         ok $watch.wait(:timeout-ms(0)), 'its program has ended';
         is-deeply panes(), $fixture-panes, 'and nothing is left of that start either';
+
+        # tmux has created the session, and a hook keeps its client from ending.
+        $fixture.cmd('set-hook', '-g', 'after-new-session', 'run-shell "sleep 5"');
+        LEAVE $fixture.cmd('set-hook', '-gu', 'after-new-session');
+        my $early = Cancellation.new;
+        my $created = $server.start-program-async(['/bin/sleep', '605'], :cancel($early));
+        ok eventually({ panes().elems > $fixture-panes.elems }), 'a third start has its session';
+        $early.cancel;
+        throws-like { await $created }, X::LibTmux::Command, :kind<cancelled>, 'its cancellation is reported as well';
+        is-deeply panes(), $fixture-panes, 'and its session is removed';
     };
 
     subtest 'the session a start creates is found by its name' => {

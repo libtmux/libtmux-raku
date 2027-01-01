@@ -516,17 +516,32 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
             (^3).map({ answers($line, ask($question)) }).first(*.elems) // ()
         };
         # The pane must keep its exit status before the program can end, so a placeholder holds it.
+        # Its command holds the name of the session, which tells its pane from any that a hook
+        # has brought into the session since.
         my $name = program-session();
         my $ids = ReplyLine.new(:formats(('#{session_id}', '#{pane_id}')));
-        my $creation = ask(command('new-session', '-d', '-s', $name, '-P', '-F', $ids.format,
-            '-x', $width.Str, '-y', $height.Str, '--', 'sleep', '2147483647'));
-        # The name finds the session. A hook may have split its window since; the first pane is ours.
-        my $own = answers($ids, $creation)[0]
-            // again($ids, command('list-panes', '-s', '-t', "=$name:", '-F', $ids.format))
-                .min(*[1].substr(1).Int);
-        unanswered($creation, 'tmux did not create a session for the program') unless $own ~~ Positional:D;
-        my $started = LibTmux::Program.new(:endpoint($!runtime.endpoint), :incarnation($identity),
-            :session-id($own[0]), :pane-id($own[1]));
+        my $lookup = command('list-panes', '-s', '-t', "=$name:",
+            '-f', '#{m:*' ~ $name ~ '*,#{pane_start_command}}', '-F', $ids.format);
+        my &handle = -> $own {
+            LibTmux::Program.new(:endpoint($!runtime.endpoint), :incarnation($identity),
+                :session-id($own[0]), :pane-id($own[1]))
+        };
+        my $started;
+        {
+            my $creation = ask(command('new-session', '-d', '-s', $name, '-P', '-F', $ids.format,
+                '-x', $width.Str, '-y', $height.Str, '--', '/bin/sh', '-c', 'exec sleep 2147483647', $name));
+            my $own = answers($ids, $creation)[0] // again($ids, $lookup)[0];
+            unanswered($creation, 'tmux did not create a session for the program') unless $own.defined;
+            $started = handle($own);
+            CATCH {
+                default {
+                    # tmux can have created the session although its client was stopped.
+                    my $left = try answers($ids, $!runtime.execute($lookup, :incarnation($identity), :!check))[0];
+                    remove-after(handle($left), $_, 'The start failed') if $left.defined;
+                    .rethrow
+                }
+            }
+        }
         {
             my @option = 'set-option', '-p', '-t', $started.pane-id;
             # What a global hook prints after a capture would be read as output.
