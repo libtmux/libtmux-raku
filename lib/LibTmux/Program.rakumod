@@ -275,22 +275,29 @@ method wait(Mu :$timeout-ms = Int, Cancellation :$cancel = Cancellation --> Exit
     my $deadline = $timeout-ms.defined ?? now + $timeout-ms / 1000 !! Instant;
     self!with-runtime(-> $runtime {
         my Exit $exit;
+        my $until = $deadline;
         my $delay = 0.01;
-        until $exit.defined {
+        loop {
             X::LibTmux::Command.new(:kind<cancelled>, :outcome(NotStarted),
                 :message('The wait was cancelled; the program was left running')).throw
-                if $cancel.defined && $cancel.cancelled;
-            my $state = self!present($runtime, :$cancel);
+                if !$exit.defined && $cancel.defined && $cancel.cancelled;
+            my $state = self!present($runtime, |(:$cancel unless $exit.defined));
             # tmux can know how the program ended before it has read the rest of the output;
-            # it marks the pane dead after both.
-            $exit = program-exit($state.status, $state.signal) if $state.dead;
-            last if $exit.defined;
-            my $left = $deadline.defined ?? $deadline - now !! Inf;
-            X::LibTmux::Command.new(:kind<timeout>, :outcome(NotStarted),
-                :message('The program had not ended at the wait deadline; it was left running')).throw
-                unless $left > 0;
+            # it marks the pane dead after both. A child that holds the terminal keeps it from
+            # the second, so the rest gets one second.
+            with program-exit($state.status, $state.signal) {
+                $until = min(now + 1, $deadline // Inf) unless $exit.defined;
+                $exit = $_;
+                last if $state.dead;
+            }
+            my $left = $until.defined ?? $until - now !! Inf;
+            unless $left > 0 {
+                last if $exit.defined;
+                X::LibTmux::Command.new(:kind<timeout>, :outcome(NotStarted),
+                    :message('The program had not ended at the wait deadline; it was left running')).throw;
+            }
             my $pause = Promise.in(min($delay, $left));
-            await $cancel.defined ?? Promise.anyof($pause, $cancel.when-cancelled) !! $pause;
+            await $cancel.defined && !$exit.defined ?? Promise.anyof($pause, $cancel.when-cancelled) !! $pause;
             $delay = min($delay * 2, 0.1);
         }
         $exit
@@ -419,7 +426,8 @@ B<Waiting for the end.> C<wait> polls the pane until tmux has recorded how the
 program ended and returns an Exit. A program that ended at once is still
 reported, because the pane is kept after its program ends. C<:timeout-ms> and
 C<:cancel> end the wait only; the program keeps running and a later C<wait>
-may be called.
+may be called. A child that the program left on the terminal does not hold the
+wait up: tmux then has one second to read the rest of the output.
 
 =item Wait for the exit status or signal: C<wait>
 

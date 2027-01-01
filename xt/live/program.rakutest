@@ -91,6 +91,20 @@ with-tmux(sub ($fixture) {
         is $program.wait(:timeout-ms(10_000)).exitcode, 3, 'a wait that starts late reports the status';
     };
 
+    subtest 'a known exit is reported while tmux keeps the pane open' => {
+        # tmux does not mark a pane dead while output is unread, which a child that writes on
+        # can cause, or while a pipe holds output. This pipe is never read, so it always does.
+        my $program = $server.start-program(['/bin/sh', '-c', 'read go; seq 1 100000; exit 7']);
+        LEAVE $program.close;
+        $fixture.cmd('pipe-pane', '-t', $program.pane-id, 'exec sleep 120');
+        $fixture.cmd('send-keys', '-t', $program.pane-id, 'Enter');
+        my &says = { $fixture.cmd('display-message', '-p', '-t', $program.pane-id, '#{pane_dead} #{pane_dead_status}').trim };
+        ok eventually({ says() eq '0 7' }, :limit-ms(60_000)), 'tmux knows the status and keeps the pane open';
+        is $program.wait(:timeout-ms(30_000)).exitcode, 7, 'the wait reports the status';
+        is says(), '0 7', 'and did not need the pane to be dead';
+        nok $program.terminate, 'the program has ended';
+    };
+
     subtest 'a program that cannot be executed ends one way, alone or with arguments' => {
         my $missing = $fixture.directory.add('no-such-program').Str;
         my $plain = $fixture.directory.add('not-executable');
