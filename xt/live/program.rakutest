@@ -465,15 +465,9 @@ with-tmux(sub ($fixture) {
             my $alive = ExitWatch.new(:pid($ignores.pid));
             LEAVE .close with $alive;
             empty($ignores);
-            # 3.8 still waits for this program. From 3.8a tmux forgets it.
-            if $release.at-least(parse-tmux-version('3.8a')) {
-                left-alone($ignores, 'a pane emptied under a program that runs on');
-                run('kill', '-9', $alive.pid.Str) unless $alive.wait(:timeout-ms(0));
-            } else {
-                ok $ignores.terminate, 'terminate still reaches it on 3.8';
-                is $ignores.wait(:timeout-ms(10_000)).signal, +SIGTERM, 'and tmux reports its end';
-                $ignores.close;
-            }
+            left-alone($ignores, 'a pane emptied under a program that runs on');
+            nok $alive.wait(:timeout-ms(0)), 'which is not signalled';
+            run('kill', '-9', $alive.pid.Str) unless $alive.wait(:timeout-ms(0));
         }
         # A replacement that has ended too, while a hook of someone else holds tmux up.
         for <window-renamed pane-died window-layout-changed> -> $hook {

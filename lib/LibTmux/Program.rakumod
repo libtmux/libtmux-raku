@@ -265,8 +265,9 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
             next if $lost;
             my $exit = program-exit($status ?? $status.Int !! Int, $signal || Str);
             # Emptied under a running program, a pane of 3.8 reads as one whose program ended by
-            # that hangup. tmux takes text only for an empty pane, and here gets none.
-            $respawned.throw if !$pid && $exit.defined && $exit.signal ~~ SIGHUP.Int
+            # that hangup, or as one whose program closed its terminal and runs on. tmux takes
+            # text only for an empty pane, and here gets none.
+            $respawned.throw if !$pid && (!$exit.defined || $exit.signal ~~ SIGHUP.Int)
                 && uninterrupted({ $runtime.execute(Invocation.new(:argv(['display-message', '-I',
                     '-t', $!pane-id])), :incarnation($!incarnation), :$cancel, :!check) }).outcome == Complete;
             return PaneState.new(:dead($dead eq '1'), :status($status ?? $status.Int !! Int),
@@ -485,8 +486,8 @@ program's end and the hook still ran, or if it replaced the running program and
 got the same terminal.
 
 A pane that C<respawn-pane -E> emptied is refused too. From 3.8a it has no
-terminal name; on 3.8 tmux names no process for it, and the program's is gone
-or was hung up, and then tmux says whether the pane is empty.
+terminal name. On 3.8 tmux names no process for it, and then says whether the
+pane is empty.
 A program that ignored the hangup when its pane was respawned or emptied runs
 on, and C<close> does not end it once the pane is refused.
 
