@@ -596,6 +596,87 @@ with-tmux(sub ($fixture) {
         is-deeply panes(), $fixture-panes, 'the daemon is as it was';
     };
 
+    subtest 'an answer about a pane of someone else is not taken' => {
+        # A hook can print the line of an answer again for another pane, while tmux cuts the line
+        # of this one short. The stand-in does both, for the questions that the file names.
+        my $wrapper = $fixture.directory.add('repeats-answers');
+        my $plan = $fixture.directory.add('repeats-answers.plan');
+        my $done = $fixture.directory.add('repeats-answers.done');
+        LEAVE .unlink for ($wrapper, $plan, $done).grep({ .defined && .e });
+        write-wrapper($wrapper, q:to/RAKU/, :$binary, :plan($plan.Str), :done($done.Str));
+            my ($pane, %how) = $plan.IO.words.map(*.split('=')).flat;
+            my $call = @*ARGS.join(' ');
+            my $format = $call ~~ / 'LTM1-' .*? '/END' / ?? ~$/ !! '';
+            my $question = !$format ?? '' !! $call.contains('"new-session"') ?? 'creation'
+                !! $call.contains('"list-panes" "-s"') ?? 'lookup' !! $call.contains('pane_dead') ?? 'state' !! '';
+            my $how = %how{$question} // 'not';
+            my $mark = $format.split('/')[0];
+            exec-program($binary, |@*ARGS)
+                if $how eq 'not' || $how eq 'once' && $done.IO.e && $done.IO.words.first($mark).defined;
+            $done.IO.spurt("$mark\n", :append);
+            my $answer = run($binary, |@*ARGS, :out).out.slurp(:close);
+            my $copy = run($binary, |@*ARGS[^(@*ARGS.first(* eq '-S', :k) + 2)], 'display-message', '-p',
+                '-t', $pane, $format, :out).out.slurp(:close);
+            # Without an answer of its own, the line of the other pane claims to be it.
+            print $how eq 'claimed' ?? "\n" ~ $copy.subst('/0/', '/1/') !! $answer.trim-trailing.chop(6) ~ "\n" ~ $copy;
+            RAKU
+        my $repeats = LibTmux::Server.new(:binary($wrapper.Str),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS));
+        LEAVE $repeats.close if $repeats.defined;
+        $fixture.cmd('new-session', '-d', '-s', 'theirs', '--', '/bin/sleep', '609');
+        my &theirs = {
+            ($fixture.cmd('display-message', '-p', '-t', 'theirs:', '#{pane_id} #{pane_pid} #{pane_dead} #{pane_start_command}'),
+                $fixture.cmd('show-options', '-p', '-t', 'theirs:'), $fixture.cmd('show-options', '-t', 'theirs:')).join
+        };
+        my $before = theirs();
+        my &left = {
+            $fixture.cmd('list-panes', '-a', '-f', '#{m:libtmux-program-*,#{session_name}}',
+                '-F', '#{session_name} #{pane_start_command}').lines.List
+        };
+
+        $plan.spurt('theirs: creation=once');
+        is (try $repeats.run-program(['/bin/sh', '-c', 'exit 3']).exit.exitcode), 3, 'the creation: the program runs';
+        is theirs(), $before, 'the creation: the other program still runs';
+        is-deeply left(), (), 'the creation: nothing is left';
+
+        $plan.spurt('theirs: creation=once lookup=always');
+        my $refused = do { try $repeats.start-program(['/bin/sh', '-c', 'exit 3']); $! };
+        is theirs(), $before, 'the lookup: the other program still runs';
+        is left().elems, 1, 'the lookup: one session is left';
+        my ($name, $held) = (left()[0] // '').split(' ', 2);
+        ok $held.contains('sleep 2147483647'), 'the lookup: no program was started in it';
+        is $refused.?kind, 'cleanup', 'the lookup: the start says that it may have left something';
+        ok $refused.defined && $refused.message.contains("its session $name may be left"), 'the lookup: and names it';
+        $fixture.cmd('kill-session', '-t', "=$name");
+
+        # Here the start fails before it has a program, and the pane it knows is not its own.
+        $plan.spurt('theirs: creation=claimed');
+        my $claimed = do { try $repeats.start-program(['/bin/sh', '-c', 'exit 3']); $! };
+        is theirs(), $before, 'a wrong answer: the other program still runs, with its options';
+        $name = (left()[0] // '').words[0] // '';
+        ok $claimed.defined && $claimed.message.contains("its session $name may be left"),
+            'a wrong answer: the start names what it left';
+        $fixture.cmd('kill-session', '-t', "=$name") if $name;
+
+        # The other pane is now one that a start has noted.
+        my $other = $server.start-program(['/bin/sh', '-c', 'exit 9']);
+        LEAVE .close with $other;
+        is $other.wait(:timeout-ms(10_000)).exitcode, 9, 'another program has ended';
+        $plan.spurt("{$other.pane-id} state=once");
+        is (try $repeats.run-program(['/bin/sh', '-c', 'exit 3']).exit.exitcode), 3, 'the state: the run reports its own program';
+
+        # The same hooks on tmux itself, which cuts nothing here.
+        my @hooks = <after-new-session after-list-panes>;
+        LEAVE $fixture.cmd('set-hook', '-gu', $_) for @hooks;
+        $fixture.cmd('set-hook', '-g', $_, "display-message -p -t theirs: '#\{E:hook_flag_F}'") for @hooks;
+        my $run = try $server.run-program(['/bin/sh', '-c', "echo mine; {shown('mine')}; exit 3"]);
+        $fixture.cmd('set-hook', '-gu', $_) for @hooks;
+        is $run.?exit.?exitcode, 3, 'the hooks: the run reports its own program';
+        is text($run.output), "mine\n", 'the hooks: and its output';
+        is theirs(), $before, 'the hooks: the other program still runs';
+        $fixture.cmd('kill-session', '-t', '=theirs');
+    };
+
     subtest 'an answer that tmux cuts short is asked for again' => {
         # This stand-in drops the end of the first answer to each question, as tmux 3.7 can.
         my $wrapper = $fixture.directory.add('cuts-answers');

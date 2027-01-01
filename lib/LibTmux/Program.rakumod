@@ -127,7 +127,9 @@ sub history-discarded(Count:D $rows, Count:D $limit, Int $counted --> Bool:D) is
 #| One line of values to ask tmux for, and to find again in the reply. A user's hook can print
 #| something as well and can make the client fail after the command worked, so neither the rest
 #| of the reply nor the exit status is the answer. From 3.7 tmux stops a format that takes 100
-#| ms and still exits with 0; a line without its end is no answer either.
+#| ms and still exits with 0; a line without its end is no answer either. The last format has to
+#| be a plain one: then a whole line says that the time had not run out for any before it.
+#| A hook can also repeat the line for another pane, so each line says which pane it is about.
 my class ReplyLine is export(:internals) {
     has Str:D $!mark = 'LTM1-' ~ (^2 ** 64).pick.base(16);
     has List:D $.formats is required;
@@ -138,6 +140,17 @@ my class ReplyLine is export(:internals) {
             my @said = .value.split('/');
             .key => @said[1 ..^ *- 1].List if @said.elems == $!formats.elems + 2 && @said[* - 1] eq 'END'
         }).List
+    }
+    #| Whether tmux stopped in one of the lines.
+    method cut(Str:D $reply --> Bool:D) {
+        $reply.split("\n").grep(*.starts-with($!mark)).elems != self.found($reply).elems
+    }
+    #| The values for the one pane that `&ours` knows. Undefined when a line was cut short, when
+    #| no line is about that pane, and when two such lines differ.
+    method of-one(Str:D $reply, &ours --> List) {
+        return List if self.cut($reply);
+        my @own = self.found($reply).map(*.value).grep(&ours).unique(:with(&[eqv]));
+        @own.elems == 1 ?? @own[0] !! List
     }
 }
 
@@ -157,6 +170,26 @@ my role FollowedBy is export(:internals) {
     method source(--> Str:D) { (callsame(), |$!next-commands.map(*.source)).join(' ; ') }
 }
 
+#| A command that tmux runs only when a format is true of a pane; the check and the command
+#| are one step for the daemon. The list is the pane and the format, and an empty string
+#| after them asks for the opposite.
+my role OnlyIf is export(:internals) {
+    has List $.check;
+    method source(--> Str:D) {
+        Invocation.new(:argv(['if-shell', '-F', '-t', |$!check])).source ~ ' { ' ~ callsame() ~ ' }'
+    }
+}
+
+#| A format that is true only when each of `$formats` is. Once its 100 ms are over, tmux reads every
+#| further operand as empty, and two empty ones are equal. The last operand is false then.
+sub in-time(Str:D $formats --> Str:D) is export(:internals) { '#{&&:' ~ $formats ~ ',1}' }
+
+#| A format that is true while the pane runs the placeholder of a start, whole command for
+#| whole command: a hook can quote a part of it.
+sub runs-placeholder(Str:D $placeholder --> Str:D) is export(:internals) {
+    '#{==:#{pane_start_command},' ~ $placeholder ~ '}'
+}
+
 # What a start notes in its pane: the PID of the program, which becomes 0 when the pane is
 # respawned or ends a second time, the terminal and the command tmux ran, and the first end.
 my constant PROGRAM-OPTION = '@libtmux-program';
@@ -169,15 +202,19 @@ my constant PROGRAM-NOTE is export(:internals) = '#{' ~ PROGRAM-OPTION ~ '}';
 # terminal. The 0 then tells a second run of the same command; so does its terminal when it
 # replaced a running program in a hook, unless the system gave it the same one. From 3.8a a
 # pane that was emptied has no terminal name.
-my constant HOLDS = ('#{&&:#{!=:#{pane_tty},},'
-    ~ '#{||:#{==:NOTED,},#{&&:#{==:#{' ~ COMMAND-OPTION ~ '},' ~ COMMAND ~ '},'
-    ~ '#{||:#{==:NOTED,#{pane_pid}},#{&&:#{==:#{pane_pid},},#{!=:NOTED,0}}}}}}')
-    .subst('NOTED', PROGRAM-NOTE, :g);
+# Until the start has noted a PID, the pane is the start's only while its placeholder runs.
+# tmux takes time for every character at every depth, so this is kept short and flat.
+sub holds(Str $placeholder --> Str:D) is export(:internals) {
+    my $program = '#{==:NOTED #{' ~ COMMAND-OPTION ~ '},#{?#{pane_pid},#{pane_pid},#{?NOTED,NOTED,-}} ' ~ COMMAND ~ '}';
+    my $held = $placeholder.defined
+        ?? '#{||:' ~ $program ~ ',#{==:NOTED#{pane_start_command},' ~ $placeholder ~ '}}' !! $program;
+    in-time('#{!=:#{pane_tty},},' ~ $held).subst('NOTED', PROGRAM-NOTE, :g)
+}
 
-# What tmux says of a pane that holds the program.
 # How long a wait without a time limit goes on for a pipe once the program has ended.
 my constant PIPE-SECONDS = 30;
 
+# What tmux says of a pane that holds the program.
 my class PaneState {
     has Bool:D $.dead is required;
     has Int $.status;
@@ -197,13 +234,18 @@ my class PaneState {
 #| its respawn, so the pane-created hook cannot run for that one. It is new in 3.8, and older
 #| releases always name the process. tmux runs no such hook for a respawn inside another
 #| hook, so the pane-died hook notes a second end. Both keep a global one off the pane.
+#| tmux can stop a note like any other format, so notes that do not fit the pane are made twice.
 sub hold-program(PaneId:D $pane --> List:D) is export(:internals) {
     my &option = -> *@rest { Invocation.new(:argv(['set-option', '-p', |@rest])) };
-    (option('-F', '-t', $pane, PROGRAM-OPTION, '#{pane_pid}'),
-     option('-F', '-t', $pane, COMMAND-OPTION, COMMAND),
+    my &notes = {
+        option('-F', '-t', $pane, PROGRAM-OPTION, '#{pane_pid}')
+            but FollowedBy((option('-F', '-t', $pane, COMMAND-OPTION, COMMAND),))
+    };
+    my $noted = in-time('#{==:' ~ PROGRAM-NOTE ~ '#{' ~ COMMAND-OPTION ~ '},#{pane_pid}' ~ COMMAND ~ '}');
+    (notes(), notes() but OnlyIf(($pane, $noted, '')),
      option('-q', '-t', $pane, 'pane-created', option('-t', $pane, PROGRAM-OPTION, '0').source),
      option('-t', $pane, 'pane-died', (
-         option('-F', '-t', $pane, PROGRAM-OPTION, '#{?' ~ END-OPTION ~ ',0,' ~ PROGRAM-NOTE ~ '}'),
+         option('-t', $pane, PROGRAM-OPTION, '0') but OnlyIf(($pane, in-time('#{' ~ END-OPTION ~ '}'))),
          option('-t', $pane, END-OPTION, '1')).map(*.source).join(' ; '))).List
 }
 
@@ -219,6 +261,8 @@ has PaneId:D $.pane-id is required;
 has Positive:D $.timeout-ms = 10_000;
 #| Process ID of the program, as tmux gave it when it started the program.
 has Positive $.pid;
+# What the pane ran before the program. Without it, a pane that no start has noted is refused.
+has Str $!placeholder is built;
 
 method !gate(Str:D $method --> Nil) {
     # The class that declares the method is the one the registry names, also in a subclass.
@@ -239,11 +283,14 @@ method !with-runtime(&body) {
 # FORMAT that is true for the program's pane.
 method !mine(--> Str:D) { '#{==:#{pane_id},' ~ $!pane-id ~ '}' }
 
+# FORMAT that is true while the pane holds the program. A started program has its note.
+method !holds(--> Str:D) { holds($!pid.defined ?? Str !! $!placeholder) }
+
 # What tmux says of the pane, after `$first` when one is given, or Nil once the pane no
 # longer exists. A pane that was respawned is refused.
 method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation :$cancel = Cancellation) {
-    my $line = ReplyLine.new(:formats((HOLDS, |<pane_dead pane_dead_status pane_dead_signal pane_pid
-        history_size history_limit history_collected alternate_on pane_pipe>.map({ '#{' ~ $_ ~ '}' })).List));
+    my $line = ReplyLine.new(:formats((self!holds, |<pane_dead pane_dead_status pane_dead_signal
+        pane_pid history_size history_limit history_collected alternate_on pane_pipe pane_id>.map({ '#{' ~ $_ ~ '}' })).List));
     my $question = Invocation.new(:argv(['list-panes', '-t', $!pane-id, '-f', self!mine, '-F', $line.format]));
     my $command = $first.defined ?? ($first but FollowedBy(($question,))) !! $question;
     my $respawned = X::LibTmux::StaleReference.new(
@@ -254,7 +301,7 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
     for ^3 {
         $reply = uninterrupted({ $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check) });
         my $text = $reply.stdout.decode('latin1');
-        with $line.found($text)[0] -> $found {
+        with $line.found($text).first(*.value.tail eq $!pane-id) -> $found {
             my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted, $alternate, $piped)
                 = $found.value.list;
             $respawned.throw unless $holds eq '1';
@@ -426,14 +473,17 @@ method close(--> Nil) is single-operation {
                 }
             }
             LEAVE native-close($fd) if $fd >= 0;
-            # tmux checks and removes in one step, so a pane respawned until then stays.
-            uninterrupted({ $runtime.execute(Invocation.new(:argv(['if-shell', '-F', '-t', $!pane-id,
-                '#{&&:' ~ self!mine ~ ',' ~ HOLDS ~ '}',
-                Invocation.new(:argv(['kill-pane', '-t', $!pane-id])).source])),
-                :incarnation($!incarnation), :!check) });
+            # tmux checks and removes in one step, so a pane respawned until then stays. It can
+            # stop the check as well, and then nothing is removed.
+            my $removal = Invocation.new(:argv(['kill-pane', '-t', $!pane-id]))
+                but OnlyIf(($!pane-id, self!holds));
+            my $there = True;
+            for ^3 {
+                uninterrupted({ $runtime.execute($removal, :incarnation($!incarnation), :!check) });
+                last unless $there = self!state($runtime).defined;
+            }
             X::LibTmux::Command.new(:kind<cleanup>, :outcome(Failed),
-                :message('The pane of this program could not be removed')).throw
-                if self!state($runtime).defined;
+                :message('The pane of this program could not be removed')).throw if $there;
             X::LibTmux::Command.new(:kind<cleanup>, :outcome(Indeterminate),
                 :pid($!pid // Int), :cause($unwatched),
                 :message('The pane was removed, but the program could not be watched to its end: '
@@ -580,9 +630,12 @@ C<:cancel> of its run has the session removed, also when more interrupts come.
 
 The session a start creates is named C<libtmux-program->, then the process ID
 of the caller, a hyphen and eight hexadecimal digits. A start that fails or is
-cancelled finds its pane by that name and removes it. When tmux does not answer
-that either, the session stays behind, running C<sleep>. This lists every such
-session, and the process ID in a name says whose it was:
+cancelled finds its pane by that name and removes it. A pane is changed or
+removed only while tmux finds the command of this start in it, so a wrong or
+unfinished answer never costs another pane. When the start cannot tell that its
+own pane is gone, it throws L<C<X::LibTmux::Command>|rakudoc:LibTmux::Exceptions>
+of kind C<cleanup>, which names the session that may stay behind. This lists
+every such session, and the process ID in a name says whose it was:
 
 =begin code :lang<console>
 $ tmux list-sessions -f '#{m:libtmux-program-*,#{session_name}}'
@@ -599,6 +652,11 @@ part of it, and every variable of C<:environment> and of tmux reaches the
 program as it is, also one whose name a shell cannot use. A program whose name
 contains C<=> or is a lone C<-> is started through C<nice> from C<PATH> too,
 because C<env> would not take such a name for a program.
+
+Arguments, directory and environment travel in one tmux command, which has to
+fit in the C<max-command-bytes> of the Server. By default that leaves room for
+about 9 KB of plain text, and for less when it has many quotes. A longer one
+is refused with L<C<X::LibTmux::Command>|rakudoc:LibTmux::Exceptions>.
 
 A program that cannot be executed is reported as an exit, the same for a
 program of one element and of several: status 127 when it is not found and 126

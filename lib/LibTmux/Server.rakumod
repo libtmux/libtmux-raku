@@ -81,15 +81,26 @@ sub program-arguments(Mu $argv --> List:D) {
     ('/usr/bin/env', '--', |(<nice -n 0 --> if $through-nice), |$argv.list.map(*.Str)).List
 }
 # Remove a program after `$failure`. A removal that fails is what the caller is told.
-sub remove-after(LibTmux::Program:D $program, Exception:D $failure, Str:D $what --> Nil) {
+sub remove-after(LibTmux::Program:D $program, Exception:D $failure, Str:D $what,
+                 Str:D :$whose = 'its program' --> Nil) {
     $program.close;
     CATCH {
         default {
             X::LibTmux::Command.new(:kind<cleanup>, :outcome(Indeterminate), :cause($failure),
                 :pid($_ ~~ X::LibTmux::Command ?? .pid !! Int),
-                :message("$what, and its program could not be removed: {.message}")).throw
+                :message("$what, and $whose could not be removed: {.message}")).throw
         }
     }
+}
+# Whether the session of a failed start still has a pane that the start created; undefined when
+# tmux does not say.
+sub left-over(ReplyLine:D $ids, Result:D $reply, LibTmux::Program $started --> Bool) {
+    my $text = $reply.stdout.decode('utf8-c8');
+    return Bool if $ids.cut($text);
+    return True if $ids.found($text).map(*.value).first({
+        .[0] eq '1' || ($started.defined && .[2] eq $started.pane-id) }).defined;
+    return False unless $reply.signal || $reply.exitcode && !$text.chars;
+    $reply.stderr.decode('utf8-c8').contains("can't find session") ?? False !! Bool
 }
 # The exception that `&body` ends with, if any. A cleanup awaits, and in a CATCH of a pool
 # thread that can run the rest twice, so it comes after this.
@@ -511,15 +522,28 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
     invalid('environment must map names to values') unless $environment ~~ Associative:D;
     my $spawn = spawn-arguments(:$directory, :$environment);
     self!operation(-> $ {
-        my $ids = ReplyLine.new(:formats(('#{session_id}', '#{pane_id}')));
-        my &answers = -> $line, $reply { $line.found($reply.stdout.decode('utf8-c8')).map(*.value).List };
+        # The pane must keep its exit status before the program can end, so a placeholder holds it.
+        # Its command sets a variable with the name of the session, which tells its pane from
+        # every other one.
+        my $name = program-session();
+        my @placeholder = '/usr/bin/env', "$name=", 'sleep', '2147483647';
+        my $placeholder = @placeholder.join(' ');
+        my $ids = ReplyLine.new(:formats((runs-placeholder($placeholder), '#{session_id}', '#{pane_id}')));
+        my &text = -> $reply { $reply.stdout.decode('utf8-c8') };
+        my &created = -> $reply { $ids.of-one(text($reply), *.[0] eq '1') };
+        # tmux can cut an answer short; it is then asked for again.
+        my &again = -> &read, &ask {
+            my $answer;
+            for ^3 { last if ($answer = read(ask())).defined }
+            $answer
+        };
         my $identity;
         my $lookup;
-        my $started;
-        my $said;
+        my LibTmux::Program $started;
+        my $pid;
         my &handle = -> $own {
-            LibTmux::Program.new(:endpoint($!runtime.endpoint), :incarnation($identity),
-                :session-id($own[0]), :pane-id($own[1]), :timeout-ms($!runtime.timeout-ms))
+            LibTmux::Program.new(:endpoint($!runtime.endpoint), :incarnation($identity), :$placeholder,
+                :session-id($own[1]), :pane-id($own[2]), :timeout-ms($!runtime.timeout-ms))
         };
         my $failure = failure-of({ in-turn({
             my $deadline = now + $!runtime.timeout-ms / 1000;
@@ -530,51 +554,63 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
             my &command = -> *@argv { Invocation.new(:@argv, :max-bytes($!max-command-bytes)) };
             # A user's hook can fail or print although tmux did the work, so the answer decides.
             my &ask = -> $command { $!runtime.execute($command, :incarnation($identity), :$cancel, :$deadline, :!check) };
-            # tmux can cut an answer short; it is then asked for again.
-            my &again = -> $line, $question {
-                (^3).map({ answers($line, ask($question)) }).first(*.elems) // ()
-            };
-            # The pane must keep its exit status before the program can end, so a placeholder holds it.
-            # Its command sets a variable with the name of the session, which tells its pane from
-            # any that a hook has brought into the session since.
-            my $name = program-session();
-            $lookup = command('list-panes', '-s', '-t', "=$name:",
-                '-f', '#{m:*' ~ $name ~ '*,#{pane_start_command}}', '-F', $ids.format);
+            $lookup = command('list-panes', '-s', '-t', "=$name:", '-F', $ids.format);
             my $creation = ask(command('new-session', '-d', '-s', $name, '-P', '-F', $ids.format,
-                '-x', $width.Str, '-y', $height.Str, '--', '/usr/bin/env', "$name=", 'sleep', '2147483647'));
-            my $own = answers($ids, $creation)[0] // again($ids, $lookup)[0];
-            unanswered($creation, 'tmux did not create a session for the program') unless $own.defined;
+                '-x', $width.Str, '-y', $height.Str, '--', |@placeholder));
+            my $own = created($creation) // again(&created, { ask($lookup) });
+            unanswered($creation, 'tmux did not say which pane it created for the program') unless $own.defined;
             $started = handle($own);
-            my @option = 'set-option', '-p', '-t', $started.pane-id;
-            # What a global hook prints after a capture would be read as output.
-            ask(command(|@option, 'remain-on-exit', 'on')
-                but FollowedBy((command(|@option, 'remain-on-exit-format', ''),
-                    command('set-option', '-t', $started.session-id, 'after-capture-pane', ''))));
+            my $pane = $started.pane-id;
             # From 3.8 tmux forgets the PID of a program that ends or closes its terminal, so
             # the pane notes it before the daemon can do anything else.
-            my $noted = ReplyLine.new(:formats((PROGRAM-NOTE, '#{remain-on-exit}')));
-            my $question = command('list-panes', '-t', $started.pane-id,
-                '-f', '#{==:#{pane_id},' ~ $started.pane-id ~ '}', '-F', $noted.format);
-            my &pid = -> @answers { @answers.first({ .[0] ~~ /^ <[1..9]> <[0..9]>* $/ && .[1] eq 'on' }) };
-            my $start = ask(command('respawn-pane', '-k', '-t', $started.pane-id, |$spawn, '--', |$program)
-                but FollowedBy((|hold-program($started.pane-id), $question)));
-            $said = pid(answers($noted, $start)) // pid(again($noted, $question));
-            unanswered($start, 'tmux did not start the program') unless $said.defined;
+            my $noted = ReplyLine.new(:formats((holds($placeholder), PROGRAM-NOTE, '#{remain-on-exit}', '#{pane_id}')));
+            my $question = command('list-panes', '-t', $pane, '-f', '#{==:#{pane_id},' ~ $pane ~ '}', '-F', $noted.format);
+            my &running = -> $reply {
+                $noted.of-one(text($reply), { .[3] eq $pane && .[0] eq '1' && .[1] ~~ /^ <[1..9]> <[0..9]>* $/ && .[2] eq 'on' })
+            };
+            my @option = 'set-option', '-p', '-t', $pane;
+            # tmux itself checks the pane in the step that changes it, so an answer about another
+            # one changes nothing. What a global hook prints after a capture would be read as output.
+            my $start = (command(|@option, 'remain-on-exit', 'on') but FollowedBy((
+                command(|@option, 'remain-on-exit-format', ''),
+                command('set-option', '-t', $started.session-id, 'after-capture-pane', ''),
+                command('respawn-pane', '-k', '-t', $pane, |$spawn, '--', |$program),
+                |hold-program($pane), $question)))
+                but OnlyIf(($pane, in-time(runs-placeholder($placeholder))));
+            # When tmux stopped the check, nothing was started. Once a program was, the placeholder
+            # is gone, so this cannot start a second one.
+            my $reply;
+            for ^3 {
+                $reply = ask($start);
+                $pid = running($reply) // again(&running, { ask($question) });
+                last if $pid.defined;
+            }
+            unanswered($reply, 'tmux did not start the program') unless $pid.defined;
         }) });
         if $failure.defined {
-            # tmux can have created the session although its client was stopped. The handle
-            # without a PID removes what a start that failed left in its own pane.
-            if $lookup.defined && !$started.defined {
-                # This Server can be closing, so the question has a runtime of its own.
-                my $runtime = Runtime.new(:endpoint($!runtime.endpoint), :timeout-ms($!runtime.timeout-ms));
-                my $left = try uninterrupted({ $runtime.execute($lookup, :incarnation($identity), :!check) });
-                $runtime.close;
-                $started = handle($_) with $left.defined ?? answers($ids, $left)[0] !! Nil;
-            }
-            remove-after($started, $failure, 'The start failed') if $started.defined;
+            $failure.rethrow unless $lookup.defined;
+            # tmux can have created the session although its client was stopped. This Server can
+            # be closing, so the questions have a runtime of their own.
+            my $runtime = Runtime.new(:endpoint($!runtime.endpoint), :timeout-ms($!runtime.timeout-ms));
+            my &look = { uninterrupted({ $runtime.execute($lookup, :incarnation($identity), :!check) }) };
+            my $unremoved;
+            my $left = True;
+            my $unasked = failure-of({
+                unless $started.defined { $started = handle($_) with again(&created, &look) }
+                # The handle without a PID removes only a pane that holds what this start put there.
+                $unremoved = failure-of({ remove-after($started, $failure, 'The start failed',
+                    :whose("its program in session $name")) }) if $started.defined;
+                $left = again({ left-over($ids, $_, $started) }, &look) // True;
+            });
+            $runtime.close;
+            .rethrow with $unremoved;
+            # A daemon that is gone took the session with it.
+            $left = False if $unasked ~~ X::LibTmux::StaleReference;
+            X::LibTmux::Command.new(:kind<cleanup>, :outcome(Indeterminate), :cause($failure),
+                :message("The start failed, and its session $name may be left: {$failure.message}")).throw if $left;
             $failure.rethrow;
         }
-        $started.clone(:pid($said[0].Int))
+        $started.clone(:pid($pid[1].Int))
     })
 }
 #| Run a program to its end: start it, wait, read bounded output and remove its session.

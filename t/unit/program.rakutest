@@ -59,6 +59,21 @@ subtest 'an answer is found by its own line' => {
     is found("LTM1/%1/12/END\n").elems, 0, 'nor is a line that another question asked for';
 };
 
+subtest 'a line about another pane is not the answer' => {
+    my $line = ReplyLine.new(:formats(('#{ours}', '#{pane_id}')));
+    my $mark = $line.format.split('/')[0];
+    my &pane = -> *@lines {
+        my $own = $line.of-one(@lines.map({ $mark ~ $_ ~ "\n" }).join, *.[0] eq '1');
+        $own.defined ?? $own[1] !! 'none'
+    };
+    is pane('/1/%5/END', '/0/%0/END'), '%5', 'a hook that repeats it for another pane changes nothing';
+    is pane('/1/%5', '/0/%0/END'), 'none', 'a line that was cut short leaves no answer';
+    is pane('/1/', '/1/%0/END'), 'none', 'not even beside a whole one';
+    is pane('/1/%5/END', '/1/%0/END'), 'none', 'nor do lines that name different panes';
+    is pane('/1/%5/END', '/1/%5/END'), '%5', 'the same line twice is one answer';
+    is pane('/0/%0/END'), 'none', 'a line about another pane alone is none';
+};
+
 subtest 'a few uses of tmux run at once and the others wait' => {
     my $lock = Lock.new;
     my ($now, $most) = 0, 0;
