@@ -326,11 +326,10 @@ class Executor is export {
         }
         my $pid = $proc.pid.status == Kept ?? $proc.pid.result !! Int;
         if $settled.status == Planned {
-            my ($out, $err);
-            $output-lock.protect({
-                $out = Blob.new($stdout.list);
-                $err = Blob.new($stderr.list);
-            });
+            # A callback that does not come back can hold the lock. The limit still ends this call.
+            my $copies = start { $output-lock.protect({ (Blob.new($stdout.list), Blob.new($stderr.list)) }) };
+            await Promise.anyof($copies, Promise.in($!cleanup-timeout-ms / 1000));
+            my ($out, $err) = $copies.status == Kept ?? $copies.result.list !! (Blob.new, Blob.new);
             X::LibTmux::Command.new(:kind<cleanup>, :outcome(Indeterminate),
                 :message('command did not settle after forced termination'),
                 :$pid, :stdout($out), :stderr($err), :reaped(False)).throw;

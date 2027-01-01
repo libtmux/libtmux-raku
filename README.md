@@ -408,6 +408,54 @@ A failed batch does not roll back earlier commands.
 
 More: the [examples guide][repo-examples-readme-md].
 
+## Run a program to its end
+
+### [`Server.run-program`][api-server-run-program]: start a program, wait and read its output
+
+Give the program as a list: the executable, then each argument as it is. No
+shell reads them. `run-program` creates a session for the program, waits for
+its end, reads the pane and removes the session.
+[`Server.start-program`][api-server-start-program] hands back a
+[`Program`][api-program] to wait on, read, signal and close yourself.
+
+The program run needs tmux 3.7 or newer, so this program asks
+[`Capabilities.supports`][api-capabilities-supports] first.
+
+<!-- runs: examples/run-program.raku -->
+
+```raku
+use v6.d;
+use LibTmux;
+
+sub MAIN(Str:D :$tmux = 'tmux') {
+    my $server = Server.start(:binary($tmux), :name<work>,
+        :shell-command('exec cat'));
+    LEAVE $server.close if $server.defined;
+
+    unless $server.capabilities.supports('program-owned') {
+        say 'This tmux is older than the program run needs';
+        return;
+    }
+    # tmux can lose what a program writes just before it ends, so it waits.
+    my $script = 'printf "%s\n" "$@"; sleep 1; exit 3';
+    my $run = $server.run-program(
+        ['/bin/sh', '-c', $script, 'sh', 'two words', '$HOME; *'],
+        :timeout-ms(30_000));
+    print $run.output.bytes.decode('utf8');
+    say 'truncated: ' ~ $run.output.truncated;
+    say 'exit status: ' ~ $run.exit.exitcode;
+}
+```
+
+It prints `two words` and `$HOME; *`, then `truncated: False` and
+`exit status: 3`. On a tmux older than 3.7 it prints one line that says so.
+
+- The exit status and signal are exact. tmux can lose what a program writes
+  just before it ends.
+- A `:timeout-ms` that passes ends the program and removes its session.
+
+More: the [`Program`][api-program] reference.
+
 ## Close what you open
 
 ### [`Server.close`][api-server-close]: stop a server you started
@@ -462,6 +510,7 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [api-pane-send-keys]: https://libtmux.org/raku/reference/libtmux-model-paneref-send-keys/
 [api-pane-send-text]: https://libtmux.org/raku/reference/libtmux-model-paneref-send-text/
 [api-pane-split]: https://libtmux.org/raku/reference/libtmux-model-paneref-split/
+[api-program]: https://libtmux.org/raku/reference/libtmux-program/
 [api-server-close]: https://libtmux.org/raku/reference/libtmux-server-close/
 [api-server-explain-panes]: https://libtmux.org/raku/reference/libtmux-server-explain-panes/
 [api-server-hooks]: https://libtmux.org/raku/reference/libtmux-server-hooks/
@@ -473,7 +522,9 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [api-server-options]: https://libtmux.org/raku/reference/libtmux-server-options/
 [api-server-query-panes]: https://libtmux.org/raku/reference/libtmux-server-query-panes/
 [api-server-run-batch]: https://libtmux.org/raku/reference/libtmux-server-run-batch/
+[api-server-run-program]: https://libtmux.org/raku/reference/libtmux-server-run-program/
 [api-server-start]: https://libtmux.org/raku/reference/libtmux-server-start/
+[api-server-start-program]: https://libtmux.org/raku/reference/libtmux-server-start-program/
 [api-session-kill]: https://libtmux.org/raku/reference/libtmux-model-sessionref-kill/
 [api-session-new-window]: https://libtmux.org/raku/reference/libtmux-model-sessionref-new-window/
 [api-snapshot-capabilities]: https://libtmux.org/raku/reference/libtmux-model-snapshot-capabilities/

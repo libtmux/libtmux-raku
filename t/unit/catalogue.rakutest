@@ -4,6 +4,9 @@ use LibTmux::Types;
 use LibTmux::Exceptions;
 use LibTmux::Catalogue;
 use LibTmux::Capabilities;
+use LibTmux::Operations;
+use LibTmux::Server;
+use LibTmux::Program;
 
 subtest 'one ordered support policy and stable parsing' => {
     my $support = support-policy();
@@ -23,6 +26,16 @@ subtest 'one ordered support policy and stable parsing' => {
     is $support.releases[0].source,
         'https://github.com/tmux/tmux/tree/' ~ $support.releases[0].commit,
         'source URL derives from the immutable commit';
+};
+
+subtest 'threads that first ask for the catalogue together all get it' => {
+    # Only a new process has not loaded it yet.
+    my $ask = 'my $go = Promise.new; my @asked = (^8).map({ start { await $go;'
+        ~ ' support-policy().releases.elems + catalogue().all-capabilities.elems } });'
+        ~ ' $go.keep(True); say (await @asked).unique.elems';
+    my $run = run $*EXECUTABLE, '-I.', '-MLibTmux::Catalogue', '-e', $ask, :out, :err;
+    is $run.out.slurp(:close).trim, '1', 'every thread got the same complete value';
+    diag $_ with $run.err.slurp(:close).lines[0];
 };
 
 subtest 'schema lookup is independent of collection membership' => {
@@ -115,6 +128,31 @@ subtest 'literal name separators follow domain and daemon capability' => {
     like $blocked.reason, / 'name-separator-defect' /, 'refusal identifies the blocking defect';
     is LibTmux::Capabilities.new(:daemon-version<3.8-vendor>)
         .status('window-name-separators').state, Unknown, 'unknown versions remain unqualified';
+};
+
+subtest 'a published capability gates each public API it names' => {
+    my @published = catalogue().all-capabilities.grep(*.apis.elems);
+    my $owned = @published.first(*.id eq 'program-owned');
+    ok $owned.defined, 'the registry publishes the owned program';
+    is-deeply @published.map({ .id => .since }).sort.List,
+        ('program-argv' => '3.7', 'program-owned' => '3.7'),
+        'the program run and its literal arguments start at tmux 3.7';
+    my $first = LibTmux::Capabilities.new(:daemon-version<3.7>);
+    my $older = LibTmux::Capabilities.new(:daemon-version<3.6b>);
+    for @published.map(*.apis.Slip).unique -> $api {
+        my ($class, $method) = $api.split('.');
+        ok ::($class).^can($method), "$api is a method of the library";
+        lives-ok { require-api($first, $api) }, "$api is available on tmux 3.7";
+        throws-like { require-api($older, $api) }, X::LibTmux::Unsupported,
+            :feature<program-owned>, :state(NotSupported), :reason($owned.reason),
+            "$api is refused on tmux 3.6b by the entry, not by the floor";
+    }
+    throws-like { require-api($first, 'LibTmux::Server.unlisted') }, X::LibTmux::Decode,
+        'an API that no entry names cannot pass as supported';
+    for @published -> $spec {
+        ok $spec.summary.chars, "{$spec.id} says what a caller can do";
+        ok $spec.flags.keys.all (elem) $spec.commands, "{$spec.id} names flags of its own commands";
+    }
 };
 
 subtest 'option schemas follow the declared daemon profile' => {

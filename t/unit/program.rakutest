@@ -1,0 +1,105 @@
+use v6.d;
+use Test;
+use LibTmux::Exceptions;
+use LibTmux::Program :internals;
+
+subtest 'tmux names the signal by number or by name' => {
+    is program-exit(Int, '15').signal, 15, 'Linux tmux prints the number';
+    is program-exit(Int, 'TERM').signal, +SIGTERM, 'a sys_signame entry is the same signal';
+    is program-exit(Int, 'kill').signal, +SIGKILL, 'the name may be in lower case';
+    nok program-exit(Int, '15').exitcode.defined, 'a signalled program has no exit status';
+    is program-exit(7, Str).exitcode, 7, 'a normal exit keeps its status';
+    nok program-exit(7, Str).signal.defined, 'a normal exit names no signal';
+    nok program-exit(Int, Str).defined, 'a dead pane with nothing recorded is not an exit yet';
+    throws-like { program-exit(Int, 'NOSUCH') }, X::LibTmux::Decode, :field<dead-signal>,
+        'an unknown signal name is a decode failure, not a guess';
+};
+
+subtest 'a capture keeps the newest lines and bytes' => {
+    my $screen = "one\ntwo\nthree\n\n\n".encode;
+    my $whole = bounded-output($screen, 3, 100);
+    is $whole.bytes.decode, "one\ntwo\nthree\n", 'empty lines below the last written one are left out';
+    nok $whole.truncated, 'nothing was dropped';
+    my $lines = bounded-output($screen, 2, 100);
+    is $lines.bytes.decode, "two\nthree\n", 'the line bound keeps the newest lines';
+    ok $lines.truncated, 'dropped lines are reported';
+    my $bytes = bounded-output($screen, 3, 4);
+    is $bytes.bytes.decode, "ree\n", 'the byte bound keeps the newest bytes';
+    ok $bytes.truncated, 'dropped bytes are reported';
+    is-deeply bounded-output(Blob.new(0xff, 0x0a), 1, 2).bytes.list, (0xff, 0x0a),
+        'bytes that are not UTF-8 pass through unchanged';
+    is bounded-output(Blob.new, 1, 1).bytes.elems, 0, 'an empty pane is empty output';
+    my $older = bounded-output($screen, 3, 100, :older);
+    is $older.bytes.decode, "two\nthree\n", 'a first line that may start above the capture is left out';
+    ok $older.truncated, 'rows above the capture are reported even inside the line bound';
+    my $discarded = bounded-output($screen, 3, 100, :discarded);
+    is $discarded.bytes.decode, "one\ntwo\nthree\n", 'rows tmux dropped leave the capture as it is';
+    ok $discarded.truncated, 'and are reported';
+};
+
+subtest 'rows that tmux may have dropped at the history limit' => {
+    ok history-discarded(97, 100, 180), 'tmux 3.8 counts them';
+    nok history-discarded(100, 100, 0), 'and says when there are none';
+    ok history-discarded(91, 100, Int), 'before 3.8 a history within a tenth of the limit may have lost some';
+    nok history-discarded(90, 100, Int), 'and a shorter one has lost none';
+    ok history-discarded(5, 5, Int), 'a limit below ten loses one row at a time';
+    nok history-discarded(4, 5, Int), 'so a shorter history is whole';
+    ok history-discarded(0, 0, 0), 'a pane without a history cannot tell';
+};
+
+subtest 'an answer is found by its own line' => {
+    my $line = ReplyLine.new(:formats(('#{pane_id}', '#{pane_pid}')));
+    my ($mark, $end) = $line.format.split('/#{pane_id}/#{pane_pid}/');
+    is $end, 'END', 'the line has an end';
+    my &found = -> $reply { $line.found($reply).map({ .key, .value.List }).List };
+    is-deeply found("noise\n$mark/%1/12/END\nmore noise\n"), ((1, ('%1', '12')),), 'between what hooks print';
+    is-deeply found("$mark/%1//END\n"), ((0, ('%1', '')),), 'also with an empty value';
+    is found("$mark/%1/1").elems, 0, 'a line that was cut short is not an answer';
+    is found("$mark/%1/END\n").elems, 0, 'nor is one with a value missing';
+    is found("LTM1/%1/12/END\n").elems, 0, 'nor is a line that another question asked for';
+};
+
+subtest 'a line about another pane is not the answer' => {
+    my $line = ReplyLine.new(:formats(('#{ours}', '#{pane_id}')));
+    my $mark = $line.format.split('/')[0];
+    my &pane = -> *@lines {
+        my $own = $line.of-one(@lines.map({ $mark ~ $_ ~ "\n" }).join, *.[0] eq '1');
+        $own.defined ?? $own[1] !! 'none'
+    };
+    is pane('/1/%5/END', '/0/%0/END'), '%5', 'a hook that repeats it for another pane changes nothing';
+    is pane('/1/%5', '/0/%0/END'), 'none', 'a line that was cut short leaves no answer';
+    is pane('/1/', '/1/%0/END'), 'none', 'not even beside a whole one';
+    is pane('/1/%5/END', '/1/%0/END'), 'none', 'nor do lines that name different panes';
+    is pane('/1/%5/END', '/1/%5/END'), '%5', 'the same line twice is one answer';
+    is pane('/0/%0/END'), 'none', 'a line about another pane alone is none';
+};
+
+subtest 'a few uses of tmux run at once and the others wait' => {
+    my $lock = Lock.new;
+    my ($now, $most) = 0, 0;
+    my @order;
+    my $hold = Promise.new;
+    my &use = -> $n {
+        start in-turn({
+            $lock.protect({ @order.push($n); $most max= ++$now });
+            await $hold;
+            $lock.protect({ $now-- });
+            die "use $n" if $n == 1;
+            $n
+        })
+    };
+    my @uses;
+    for ^10 -> $n {
+        @uses.push(use($n));
+        # Each of the first four has its turn before the next one asks.
+        sleep 0.01 until $lock.protect({ @order.elems }) == min($n + 1, 4);
+    }
+    is @order.elems, 4, 'four run';
+    $hold.keep(True);
+    is-deeply @uses.map({ (try await $_) // $!.message }).List, (0, 'use 1', |(2 .. 9)), 'each gives its own result';
+    is $most, 4, 'never more than four';
+    is-deeply @order[^4].sort.List, (0, 1, 2, 3), 'the first ones came first';
+    is in-turn({ 'free' }), 'free', 'and a failure gives its turn back';
+};
+
+done-testing;

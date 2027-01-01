@@ -44,6 +44,8 @@ sub MAIN(Bool :$check-source = False, Int:D :$jobs = (($*KERNEL.cpu-cores max 1)
         query-panes => ["Wide pane: editor\n"
             ~ "Other panes: logs, tests\n"],
         floating-panes => ['floating', 'tiled'].map({ "Status pane: $_\nstatus\n" }).Array,
+        run-program => ["two words\n\$HOME; *\ntruncated: False\nexit status: 3\n",
+            "This tmux is older than the program run needs\n"],
         resize-panes => ["window: 100x20\neditor: 30 columns\npanes: 1\n"],
         watch-output => ["hello from Raku\nScreen capture confirmed\n"],
         explain-query => ["width: fully pushed = True\n"

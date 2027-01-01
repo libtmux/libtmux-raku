@@ -1734,6 +1734,26 @@ feature; refuse; since 3.7. Key table, key, repeat, note and native command sour
 
 Source: L<https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/cmd-list-keys.c>
 
+=item C<program-owned>
+
+feature; refuse; since 3.7. Before a kept pane is marked dead, tmux looks for output it has not read yet on every pane from 3.7; older releases look only where a pipe is open, and a program that prints a lot and exits often loses the end of its output there.
+
+
+
+
+
+Source: L<https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/window.c#L372-L384>
+
+=item C<program-argv>
+
+feature; refuse; since 3.7. A pane command of two or more arguments is executed directly, with no shell reading them; the APIs that take one start an owned program, which needs 3.7.
+
+
+
+
+
+Source: L<https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/spawn.c#L459-L487>
+
 =head2 Option types and scopes
 
 =item C<activity-action>

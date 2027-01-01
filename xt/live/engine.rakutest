@@ -1,11 +1,13 @@
 use v6.d;
 use Test;
 use Test::LibTmux::Fixture;
+use Test::LibTmux::Wrapper;
 use LibTmux::Engine;
 use LibTmux::Command;
 use LibTmux::Format;
 use LibTmux::Exceptions;
 use LibTmux::Catalogue;
+use LibTmux::Types;
 
 # Outer: daemon identity, command queue guards and socket reuse require real tmux.
 with-tmux(-> $fixture {
@@ -54,6 +56,42 @@ with-tmux(-> $fixture {
     my $unknown = $before.incarnation.clone(:daemon-version('99.99'));
     throws-like { $runtime.execute($rename, :incarnation($unknown)) },
         X::LibTmux::Unsupported, 'undeclared daemon profile cannot dispatch a managed command';
+
+    # From 3.7 tmux stops a format after 100 ms, as it can on a busy machine. This stand-in takes
+    # the end off the identity, or reads the check as empty, once for each word in the file.
+    my $wrapper = $fixture.directory.add('cuts-identity');
+    my $cuts = $fixture.directory.add('cuts-identity.left');
+    LEAVE .unlink for ($wrapper, $cuts).grep({ .defined && .e });
+    write-wrapper($wrapper, q:to/RAKU/, :binary($fixture.binary), :cuts($cuts.Str));
+        my @left = $cuts.IO.words;
+        my $asked = @*ARGS.first(*.contains('libtmux-probe-')).defined ?? 'identity'
+            !! @*ARGS.first(*.contains('libtmux-stale-')).defined ?? 'check' !! '';
+        my $at = @left.first($asked, :k);
+        exec-program($binary, |@*ARGS) without $at;
+        @left.splice($at, 1);
+        $cuts.IO.spurt(@left.join(' '));
+        exec-program($binary, |@*ARGS.map({ $asked eq 'identity' ?? .subst('/#{start_time}', '/')
+            !! .starts-with('#{') ?? '' !! $_ }));
+        RAKU
+    my $cutting = Runtime.new(:timeout-ms(120_000), :endpoint(Endpoint.new(:binary($wrapper.Str),
+        :socket-path($fixture.socket-path.Str), :config-file('/dev/null'))));
+    LEAVE $cutting.close if $cutting.defined;
+    my &renamed = -> $name { Invocation.new(:argv(['rename-session', '-t', '$0', $name])) };
+    my &name = { $fixture.cmd('list-sessions', '-F', '#{session_name}').trim };
+    $cuts.spurt('identity identity');
+    my $observed = try $cutting.observe;
+    is $observed.?incarnation.?pid, $fixture.pid, 'an identity that was cut short is asked for again';
+    is $cuts.slurp, '', 'both cuts were made';
+    my $incarnation = $observed.defined ?? $observed.incarnation !! $before.incarnation;
+    $cuts.spurt('check check');
+    lives-ok { $cutting.execute(renamed('again'), :$incarnation) }, 'so is a check that was not finished';
+    is name(), 'again', 'and the command runs then';
+    $cuts.spurt('check check check');
+    throws-like { $cutting.execute(renamed('never'), :$incarnation) }, X::LibTmux::Command, :kind<identity>,
+        :outcome(NotStarted), 'a check that never finishes is not taken for another daemon';
+    is name(), 'again', 'and the command did not run';
+    $cutting.close;
+    .unlink for $wrapper, $cuts;
 
     $fixture.close;
     ok $fixture.exited, 'old daemon exit is proven before socket reuse';

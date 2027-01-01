@@ -97,6 +97,12 @@ class CapabilitySpec {
     has List:D $.commands is required;
     has List:D $.blocked-by = ().List;
     has Str:D $.fallback = '';
+    #| One sentence saying what a caller can do; empty until the entry is published.
+    has Str:D $.summary = '';
+    #| Public API names that require this entry before any effect.
+    has List:D $.apis = ().List;
+    #| Single-letter flags the entry depends on, keyed by one of its commands.
+    has Map:D $.flags = Map.new;
 }
 
 #| One source-qualified option type, scope and operand range.
@@ -196,13 +202,18 @@ sub build-support-policy(--> SupportPolicy:D) {
         @releases.push(ReleaseProfile.new(:$version, :$commit));
         $previous = $parsed;
     }
-    SupportPolicy.new(:releases(@releases.map({ $_<> }).List))
+    SupportPolicy.new(:releases(@releases.map({ $_<> }).eager.List))
 }
+
+# Both are built once, on first use. A state variable would show its empty value to a second
+# thread while the first still builds it.
+my Lock $loading .= new;
+my SupportPolicy $policy;
+my $catalogue;
 
 #| Return the immutable release policy without reading configuration or contacting tmux.
 sub support-policy(--> SupportPolicy:D) is export {
-    state SupportPolicy $policy = build-support-policy();
-    $policy
+    $loading.protect({ $policy //= build-support-policy() })
 }
 
 #| Typed schema lookup used by acquisition, local criteria and documentation.
@@ -378,10 +389,25 @@ sub load-catalogue(--> CatalogueData:D) {
         for @versions -> $version {
             invalid("Unknown capability release $version") unless $support.profile($version).defined;
         }
+        my $commands = string-list($row<commands>, 'capability commands');
+        my $apis = string-list($row<apis> // [], 'capability APIs');
+        my $summary = ($row<summary> // '').Str;
+        invalid("Capability {%copy<id>} names APIs without a summary, or the reverse")
+            unless $apis.elems.so == $summary.chars.so;
+        invalid('Capability flags must be an object') unless ($row<flags> // {}) ~~ Hash:D;
+        my %flags;
+        for ($row<flags> // {}).kv -> $command, $letters {
+            invalid("Capability flags name an undeclared command $command")
+                unless $commands.first(* eq $command).defined;
+            %flags{$command} = string-list($letters, 'capability flags');
+            invalid("Capability flags for $command must be single letters such as -k")
+                unless %flags{$command}.elems
+                    && !%flags{$command}.first({ $_ !~~ /^ '-' <[A..Za..z]> $/ }).defined;
+        }
         @capabilities.push(CapabilitySpec.new(|%copy, :$since, :$releases,
             :fallback(($row<fallback> // '').Str),
             :blocked-by(string-list($row<blocked-by> // [], 'capability blockers')),
-            :commands(string-list($row<commands>, 'capability commands'))));
+            :$commands, :$summary, :$apis, :flags(%flags.Map)));
     }
     for @capabilities -> $spec {
         invalid('Only features may be blocked by defects')
@@ -449,14 +475,13 @@ sub load-catalogue(--> CatalogueData:D) {
             @options.push($previous);
         }
     }
-    CatalogueData.new(:all-fields(@fields.map({ $_<> }).List),
-        :all-relations(@relations.map({ $_<> }).List),
-        :all-capabilities(@capabilities.map({ $_<> }).List),
-        :all-options(@options.map({ $_<> }).List))
+    CatalogueData.new(:all-fields(@fields.map({ $_<> }).eager.List),
+        :all-relations(@relations.map({ $_<> }).eager.List),
+        :all-capabilities(@capabilities.map({ $_<> }).eager.List),
+        :all-options(@options.map({ $_<> }).eager.List))
 }
 
 #| Return the validated packaged catalogue; no tmux command is executed.
 sub catalogue(--> CatalogueData:D) is export {
-    state $catalogue = load-catalogue();
-    $catalogue
+    $loading.protect({ $catalogue //= load-catalogue() })
 }

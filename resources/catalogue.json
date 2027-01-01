@@ -2354,6 +2354,69 @@
       "commands": [
         "list-keys"
       ]
+    },
+    {
+      "id": "program-owned",
+      "name": "Owned program",
+      "kind": "feature",
+      "handling": "refuse",
+      "since": "3.7",
+      "reason": "Before a kept pane is marked dead, tmux looks for output it has not read yet on every pane from 3.7; older releases look only where a pipe is open, and a program that prints a lot and exits often loses the end of its output there.",
+      "source": "https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/window.c#L372-L384",
+      "summary": "Start a program in a session the call creates, wait for its exit status or signal, read bounded output, terminate it and remove only what the call created.",
+      "apis": [
+        "LibTmux::Server.start-program",
+        "LibTmux::Server.start-program-async",
+        "LibTmux::Server.run-program",
+        "LibTmux::Server.run-program-async",
+        "LibTmux::Program.wait",
+        "LibTmux::Program.capture",
+        "LibTmux::Program.terminate",
+        "LibTmux::Program.close"
+      ],
+      "commands": [
+        "new-session",
+        "set-option",
+        "respawn-pane",
+        "list-panes",
+        "capture-pane",
+        "if-shell",
+        "kill-pane"
+      ],
+      "flags": {
+        "set-option": [
+          "-p",
+          "-F"
+        ],
+        "respawn-pane": [
+          "-k"
+        ],
+        "list-panes": [
+          "-f"
+        ],
+        "if-shell": [
+          "-F"
+        ]
+      }
+    },
+    {
+      "id": "program-argv",
+      "name": "Literal program arguments",
+      "kind": "feature",
+      "handling": "refuse",
+      "since": "3.7",
+      "reason": "A pane command of two or more arguments is executed directly, with no shell reading them; the APIs that take one start an owned program, which needs 3.7.",
+      "source": "https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/spawn.c#L459-L487",
+      "summary": "Start a program in a pane from an executable and literal arguments that no shell reads; only the program-run APIs take them, so the entry starts where program-owned does.",
+      "apis": [
+        "LibTmux::Server.start-program",
+        "LibTmux::Server.start-program-async",
+        "LibTmux::Server.run-program",
+        "LibTmux::Server.run-program-async"
+      ],
+      "commands": [
+        "respawn-pane"
+      ]
     }
   ],
   "options": [

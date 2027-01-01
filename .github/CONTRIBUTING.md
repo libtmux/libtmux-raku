@@ -82,7 +82,17 @@ $ mise exec -- raku -I. scripts/catalogue/catalogue.raku \
     --check
 ```
 
-Omit `--check` to regenerate either file after editing the runtime catalogue.
+Check the capability manifest that libtmux.org reads:
+
+```console
+$ mise exec -- raku -I. scripts/catalogue/catalogue.raku \
+    --format=capabilities \
+    --output=capabilities.json \
+    --check
+```
+
+Omit `--check` to regenerate any of the three files after editing the runtime
+catalogue.
 
 Check package metadata with the author tool:
 
