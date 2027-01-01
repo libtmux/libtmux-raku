@@ -158,16 +158,19 @@ my role FollowedBy is export(:internals) {
 }
 
 # What a start notes in its pane: the PID of the program, which becomes 0 when the pane is
-# respawned, and the command tmux ran.
+# respawned or ends a second time, the terminal and the command tmux ran, and the first end.
 my constant PROGRAM-OPTION = '@libtmux-program';
 my constant COMMAND-OPTION = '@libtmux-program-command';
+my constant END-OPTION = '@libtmux-program-ended';
+my constant COMMAND = '#{pane_tty} #{pane_start_command}';
 my constant PROGRAM-NOTE is export(:internals) = '#{' ~ PROGRAM-OPTION ~ '}';
 # Whether a pane still holds what its start put there, for tmux to answer. The command and
 # the PID tell. From 3.8 tmux names no process once a program has ended or closed its
-# terminal; the 0 is then all that tells a second run of the same command. From 3.8a a pane
-# that was emptied has no terminal name.
+# terminal. The 0 then tells a second run of the same command; so does its terminal when it
+# replaced a running program in a hook, unless the system gave it the same one. From 3.8a a
+# pane that was emptied has no terminal name.
 my constant HOLDS = ('#{&&:#{!=:#{pane_tty},},'
-    ~ '#{||:#{==:NOTED,},#{&&:#{==:#{' ~ COMMAND-OPTION ~ '},#{pane_start_command}},'
+    ~ '#{||:#{==:NOTED,},#{&&:#{==:#{' ~ COMMAND-OPTION ~ '},' ~ COMMAND ~ '},'
     ~ '#{||:#{==:NOTED,#{pane_pid}},#{&&:#{==:#{pane_pid},},#{!=:NOTED,0}}}}}}')
     .subst('NOTED', PROGRAM-NOTE, :g);
 
@@ -187,13 +190,16 @@ my class PaneState {
 
 #| Commands that tie a pane to the program running in it; a start sends them in one list with
 #| its respawn, so the pane-created hook cannot run for that one. It is new in 3.8, and older
-#| releases always name the process. An empty pane-died hook keeps a global one off the pane.
+#| releases always name the process. tmux runs no such hook for a respawn inside another
+#| hook, so the pane-died hook notes a second end. Both keep a global one off the pane.
 sub hold-program(PaneId:D $pane --> List:D) is export(:internals) {
     my &option = -> *@rest { Invocation.new(:argv(['set-option', '-p', |@rest])) };
     (option('-F', '-t', $pane, PROGRAM-OPTION, '#{pane_pid}'),
-     option('-F', '-t', $pane, COMMAND-OPTION, '#{pane_start_command}'),
+     option('-F', '-t', $pane, COMMAND-OPTION, COMMAND),
      option('-q', '-t', $pane, 'pane-created', option('-t', $pane, PROGRAM-OPTION, '0').source),
-     option('-t', $pane, 'pane-died', '')).List
+     option('-t', $pane, 'pane-died', (
+         option('-F', '-t', $pane, PROGRAM-OPTION, '#{?' ~ END-OPTION ~ ',0,' ~ PROGRAM-NOTE ~ '}'),
+         option('-t', $pane, END-OPTION, '1')).map(*.source).join(' ; '))).List
 }
 
 #| Captured connection settings; retaining them owns no process.
@@ -250,6 +256,12 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
             # looks the same once, so this is asked again.
             $lost = $!pid.defined && !$status && !$signal && !$pid && !self!started-by-tmux($!pid);
             next if $lost;
+            my $exit = program-exit($status ?? $status.Int !! Int, $signal || Str);
+            # Emptied under a running program, a pane of 3.8 reads as one whose program ended by
+            # that hangup. tmux takes text only for an empty pane, and here gets none.
+            $respawned.throw if !$pid && $exit.defined && $exit.signal ~~ SIGHUP.Int
+                && uninterrupted({ $runtime.execute(Invocation.new(:argv(['display-message', '-I',
+                    '-t', $!pane-id])), :incarnation($!incarnation), :$cancel, :!check) }).outcome == Complete;
             return PaneState.new(:dead($dead eq '1'), :status($status ?? $status.Int !! Int),
                 :signal($signal || Str), :pid($pid ?? $pid.Int !! Int), :rows($rows.Int),
                 # The alternate screen hides the rows of the main one.
@@ -445,22 +457,26 @@ with another program, with the same one or with none, C<wait>, C<capture> and
 C<terminate> throw an X::LibTmux::StaleReference, and C<close> leaves the pane
 and what it holds alone. That also holds after the new program has ended.
 
-To tell, a start notes the PID and the command in the options
-C<@libtmux-program> and C<@libtmux-program-command> of its pane, and tmux
-compares them. From 3.8 tmux names no process once a program has ended, and a
-C<pane-created> hook of the pane's own then marks a second run of the same
-command. tmux runs that hook late while another hook keeps it waiting, and not
-at all when a hook other than an C<after-> one respawned the pane; such a run
-is taken for the program's once it has ended.
+To tell, a start notes the PID, the terminal and the command in options of its
+pane whose names start with C<@libtmux-program>, and tmux compares them. From
+3.8 tmux names no process once a program has ended. Hooks of the pane's own
+then note a second run of the same command: C<pane-created> when it starts, and
+C<pane-died> when the pane sees a second end. tmux runs neither, or only late,
+while a hook runs. One case is left there. When a hook respawns the pane with
+the same command, or a client does so while a hook keeps tmux waiting, that run
+can be taken for the program's once it has ended: if it came after the
+program's end and the hook still ran, or if it replaced the running program and
+got the same terminal.
 
 A pane that C<respawn-pane -E> emptied is refused too. From 3.8a it has no
-terminal name; on 3.8 tmux names no process for it, and the program's is gone.
+terminal name; on 3.8 tmux names no process for it, and the program's is gone
+or was hung up, and then tmux says whether the pane is empty.
 A program that ignored the hangup when its pane was respawned or emptied runs
 on, and C<close> does not end it once the pane is refused.
 
-The pane also gets an empty C<pane-died> hook and its session an empty
-C<after-capture-pane> hook, so that no global hook respawns the pane or prints
-into its output. Global hooks of these three names do not run for the program.
+Its session gets an empty C<after-capture-pane> hook, so that no global one
+prints into the output. Global hooks of these three names do not run for the
+program.
 
 B<The tmux it needs.> The program run needs tmux 3.7 or newer. On an older
 daemon the Server methods create nothing, and C<wait>, C<capture>,

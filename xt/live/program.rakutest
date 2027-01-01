@@ -9,7 +9,8 @@ use Test::LibTmux::Wrapper;
 # Outer: one borrowed daemon; every program runs in a session its own start creates.
 my $binary = %*ENV<LIBTMUX_TEST_TMUX> // die 'LIBTMUX_TEST_TMUX is required';
 with-tmux(sub ($fixture) {
-    my $server = LibTmux::Server.new(:$binary, :socket-path($fixture.socket-path.Str));
+    # The first start also loads the registry, which takes seconds on a busy machine.
+    my $server = LibTmux::Server.new(:$binary, :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
     LEAVE $server.close if $server.defined;
     my &panes = { $fixture.cmd('list-panes', '-a', '-F', '#{session_name} #{pane_id}').lines.sort.List };
     my &sessions = { $fixture.cmd('list-sessions', '-F', '#{session_id} #{session_name}').lines.sort.List };
@@ -373,6 +374,25 @@ with-tmux(sub ($fixture) {
         $fixture.cmd('set-hook', '-gu', 'window-renamed');
         left-alone($hooked, 'another program that a hook started');
 
+        # Inside that hook tmux runs no pane-created hook for the same command either.
+        my $ran = $fixture.directory.add('ran-before');
+        LEAVE $ran.unlink if $ran.defined && $ran.e;
+        my $twice = '[ -e "$0" ] && exit 42; : > "$0"; ';
+        # The first one keeps its terminal, so that the second run gets another.
+        for 'trap "" HUP; exec sleep 600', 'exit 5' -> $ending {
+            my $program = $server.start-program(['/bin/sh', '-c', $twice ~ $ending, $ran.Str]);
+            ok eventually({ $ran.Str.IO.e }), "a program runs for the first time: $ending";
+            is $program.wait(:timeout-ms(10_000)).exitcode, 5, 'it ended' if $ending eq 'exit 5';
+            $fixture.cmd('set-option', '-w', '-t', $program.pane-id, 'automatic-rename', 'off');
+            $fixture.cmd('set-hook', '-g', 'window-renamed', 'respawn-pane -k -t ' ~ $program.pane-id);
+            $fixture.cmd('rename-window', '-t', $program.pane-id, 'again');
+            ok eventually({ says($program, '#{pane_dead} #{pane_dead_status}') eq '1 42' }), 'a hook ran it again';
+            $fixture.cmd('set-hook', '-gu', 'window-renamed');
+            left-alone($program, "a second run that a hook started after '$ending'");
+            run('kill', '-9', $program.pid.Str) unless $ending eq 'exit 5';
+            $ran.unlink;
+        }
+
         my $file = $fixture.directory.add('replacement-detached');
         LEAVE $file.unlink if $file.defined && $file.e;
         my $detached = $server.start-program(['/bin/sleep', '600']);
@@ -397,6 +417,9 @@ with-tmux(sub ($fixture) {
                 ok eventually({ says($program, '#{pane_pid}') eq '' }), 'a hook emptied the pane';
                 $fixture.cmd('set-hook', '-gu', 'window-renamed');
             };
+            my $hungup = $server.start-program(['/bin/sleep', '600']);
+            empty($hungup);
+            left-alone($hungup, 'a pane emptied under a program that the hangup ended');
             my $over = $server.start-program(['/bin/sh', '-c', 'exit 5']);
             is $over.wait(:timeout-ms(10_000)).exitcode, 5, 'another program ended';
             empty($over);
