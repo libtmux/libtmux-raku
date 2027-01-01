@@ -102,7 +102,7 @@ with-tmux(sub ($fixture) {
         $fixture.cmd('send-keys', '-t', $program.pane-id, 'Enter');
         my &says = { $fixture.cmd('display-message', '-p', '-t', $program.pane-id, '#{pane_dead} #{pane_dead_status}').trim };
         ok eventually({ says() eq '0 7' }, :limit-ms(60_000)), 'tmux knows the status and keeps the pane open';
-        is $program.wait(:timeout-ms(30_000)).exitcode, 7, 'the wait reports the status';
+        is $program.wait(:timeout-ms(3_000)).exitcode, 7, 'the wait reports the status at its deadline';
         is says(), '0 7', 'and did not need the pane to be dead';
         nok $program.terminate, 'the program has ended';
         ok $program.capture.truncated, 'its output is reported as incomplete';
@@ -114,6 +114,20 @@ with-tmux(sub ($fixture) {
             is $exit.exitcode // $exit.signal, $end.value, "'{$end.key}' is reported while a child writes on";
             ok $left.capture.truncated, 'the output is reported as incomplete';
         }
+    };
+
+    subtest 'a pipe of someone else gets all the output before the pane goes' => {
+        # The reader starts late, and the output is more than the system keeps for a pipe.
+        my $log = $fixture.directory.add('piped');
+        LEAVE $log.unlink if $log.defined && $log.e;
+        LEAVE $fixture.cmd('set-hook', '-gu', 'after-new-session');
+        $fixture.cmd('set-hook', '-g', 'after-new-session', "pipe-pane 'sleep 4; exec cat >> $log'");
+        my $run = $server.run-program(['/bin/sh', '-c', 'sleep 0.5; seq 1 40000; exit 7']);
+        is $run.exit.exitcode, 7, 'the run reports the status';
+        is-deeply panes(), $fixture-panes, 'and has removed the pane';
+        ok eventually({ $log.e && ($log.lines.tail // '') eq '40000' }, :limit-ms(20_000)),
+            'the last line is in the log';
+        is $log.lines.elems, 40_000, 'and so are the others';
     };
 
     subtest 'a program that cannot be executed ends one way, alone or with arguments' => {

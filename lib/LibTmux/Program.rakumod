@@ -175,6 +175,9 @@ my constant HOLDS = ('#{&&:#{!=:#{pane_tty},},'
     .subst('NOTED', PROGRAM-NOTE, :g);
 
 # What tmux says of a pane that holds the program.
+# How long a wait without a time limit goes on for a pipe once the program has ended.
+my constant PIPE-SECONDS = 30;
+
 my class PaneState {
     has Bool:D $.dead is required;
     has Int $.status;
@@ -182,6 +185,8 @@ my class PaneState {
     has Int $.pid;
     has Int:D $.rows is required;
     has Bool:D $.discarded is required;
+    # Whether a pipe is open on the pane. This library opens none there, so it is a user's.
+    has Bool:D $.piped is required;
     #| What the command before the question printed.
     has Blob:D $.printed is required;
     # Whether tmux has collected the program. Until it has, no other process can get its PID.
@@ -238,7 +243,7 @@ method !mine(--> Str:D) { '#{==:#{pane_id},' ~ $!pane-id ~ '}' }
 # longer exists. A pane that was respawned is refused.
 method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation :$cancel = Cancellation) {
     my $line = ReplyLine.new(:formats((HOLDS, |<pane_dead pane_dead_status pane_dead_signal pane_pid
-        history_size history_limit history_collected alternate_on>.map({ '#{' ~ $_ ~ '}' })).List));
+        history_size history_limit history_collected alternate_on pane_pipe>.map({ '#{' ~ $_ ~ '}' })).List));
     my $question = Invocation.new(:argv(['list-panes', '-t', $!pane-id, '-f', self!mine, '-F', $line.format]));
     my $command = $first.defined ?? ($first but FollowedBy(($question,))) !! $question;
     my $respawned = X::LibTmux::StaleReference.new(
@@ -250,7 +255,7 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
         $reply = uninterrupted({ $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check) });
         my $text = $reply.stdout.decode('latin1');
         with $line.found($text)[0] -> $found {
-            my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted, $alternate)
+            my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted, $alternate, $piped)
                 = $found.value.list;
             $respawned.throw unless $holds eq '1';
             # tmux can empty a pane without a trace in it. It then reports neither the end of
@@ -266,8 +271,9 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
                     '-t', $!pane-id])), :incarnation($!incarnation), :$cancel, :!check) }).outcome == Complete;
             return PaneState.new(:dead($dead eq '1'), :status($status ?? $status.Int !! Int),
                 :signal($signal || Str), :pid($pid ?? $pid.Int !! Int), :rows($rows.Int),
-                # The alternate screen hides the rows of the main one, and a child that writes on
-                # keeps tmux from reading the rest of an ended program's output.
+                :piped($piped eq '1'),
+                # The alternate screen hides the rows of the main one. A child that writes on, or
+                # a pipe, can keep tmux from reading the rest of an ended program's output.
                 :discarded($alternate eq '1' || ($exit.defined && $dead ne '1')
                     || history-discarded($rows.Int, $limit.Int, $counted ?? $counted.Int !! Int)),
                 :printed($text.split("\n").head($found.key).map(* ~ "\n").join.encode('latin1')));
@@ -332,6 +338,9 @@ method wait(Mu :$timeout-ms = Int, Cancellation :$cancel = Cancellation --> Exit
     self!with-runtime(-> $runtime {
         my Exit $exit;
         my $until = $deadline;
+        # The latest time to wait for a pipe, and the last time one was seen.
+        my $drained;
+        my $piped;
         my $delay = 0.01;
         loop {
             X::LibTmux::Command.new(:kind<cancelled>, :outcome(NotStarted),
@@ -340,9 +349,13 @@ method wait(Mu :$timeout-ms = Int, Cancellation :$cancel = Cancellation --> Exit
             my $state = self!present($runtime, |(:$cancel unless $exit.defined));
             # tmux can know how the program ended before it has read the rest of the output;
             # it marks the pane dead after both. A child that holds the terminal keeps it from
-            # the second, so the rest gets one second.
+            # the second, so the rest gets one second. A pipe with output left does so too, and
+            # what it has not written is lost with the pane, so the second starts after the pipe.
             with program-exit($state.status, $state.signal) {
-                $until = min(now + 1, $deadline // Inf) unless $exit.defined;
+                $drained //= $deadline // now + PIPE-SECONDS;
+                $piped = now if !$exit.defined
+                    || ($state.piped && !($cancel.defined && $cancel.cancelled));
+                $until = min($piped + 1, $drained);
                 $exit = $_;
                 last if $state.dead;
             }
@@ -492,6 +505,13 @@ C<:cancel> end the wait only; the program keeps running and a later C<wait>
 may be called. A child that the program left on the terminal does not hold the
 wait up: tmux then has one second to read the rest of the output.
 
+Someone can pipe the pane to a command of their own, with C<pipe-pane> or a hook
+that runs it. What the command has not taken is lost when the pane is removed.
+So while a pipe is open and tmux has not marked the pane dead, the wait goes on
+until C<:timeout-ms>, or for 30 seconds without one, and then still returns the
+Exit. C<close> does not wait for a pipe, nor does a run that met its deadline or
+was cancelled.
+
 =item Wait for the exit status or signal: C<wait>
 
 B<Reading output.> C<capture> returns an Output. Its C<bytes> are the text of
@@ -516,7 +536,7 @@ does not say whether it discarded any. There C<truncated> is also True when more
 than nine tenths of the history are in use, and it can miss rows when someone
 resized the pane. On every release it is True for a pane without a history, and
 while the pane shows the alternate screen, which hides the last rows of the
-main one, or while tmux has not read all that an ended program left.
+main one, or while a child or a pipe keeps the pane of an ended program open.
 
 The end of a program's output can be missing from every capture, and from the
 output C<run-program> returns, when the program ends right after writing it:
