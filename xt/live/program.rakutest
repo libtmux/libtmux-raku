@@ -14,10 +14,14 @@ with-tmux(sub ($fixture) {
     my &panes = { $fixture.cmd('list-panes', '-a', '-F', '#{session_name} #{pane_id}').lines.sort.List };
     my &sessions = { $fixture.cmd('list-sessions', '-F', '#{session_id} #{session_name}').lines.sort.List };
     my &text = -> $output { $output.bytes.decode('utf8') };
-    my sub eventually(&condition --> Bool:D) {
-        for ^200 { return True if condition(); sleep 0.05 }
+    my sub eventually(&condition, :$limit-ms = 10_000 --> Bool:D) {
+        my $deadline = now + $limit-ms / 1000;
+        repeat { return True if condition(); sleep 0.05 } while now < $deadline;
         False
     }
+    # A stand-in for tmux starts Raku for every command, which takes seconds on a busy
+    # machine. This only ends a case that hangs.
+    my constant STAND-IN-MS = 300_000;
     # tmux stops reading a pane when its program ends, so a program that prints waits here
     # until tmux holds its last line; the count ends a wait for a line that never comes.
     my $held = "'{$fixture.binary}' -S '{$fixture.socket-path}' capture-pane -p -S - -t \"\$TMUX_PANE\"";
@@ -40,7 +44,7 @@ with-tmux(sub ($fixture) {
             exec-program($binary, |@*ARGS.map(*.subst('#{version}', '3.6b')));
             RAKU
         my $old = LibTmux::Server.new(:binary($runs ?? $wrapper.Str !! $binary),
-            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+            :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS));
         LEAVE $old.close if $old.defined;
         is $old.capabilities.daemon-version, ($runs ?? '3.6b' !! $release.release),
             'the daemon is observed older than tmux 3.7';
@@ -380,7 +384,7 @@ with-tmux(sub ($fixture) {
             exec-program($binary, |@*ARGS);
             RAKU
         my $respawns = LibTmux::Server.new(:binary($wrapper.Str),
-            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+            :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS));
         LEAVE $respawns.close if $respawns.defined;
         my $program = $respawns.start-program(['/bin/sleep', '600']);
         lives-ok { $program.close }, 'close does nothing';
@@ -448,7 +452,7 @@ with-tmux(sub ($fixture) {
             print $answer.trim-trailing.chop(6) ~ "\n";
             RAKU
         my $cuts = LibTmux::Server.new(:binary($wrapper.Str),
-            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+            :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS));
         LEAVE $cuts.close if $cuts.defined;
         my $run;
         lives-ok { $run = $cuts.run-program(['/bin/sh', '-c', 'exit 3']) }, 'the run ends';
@@ -470,7 +474,7 @@ with-tmux(sub ($fixture) {
             exec-program($binary, |@*ARGS);
             RAKU
         my &through = -> $wrapper {
-            LibTmux::Server.new(:binary($wrapper.Str), :socket-path($fixture.socket-path.Str), :timeout-ms(60_000))
+            LibTmux::Server.new(:binary($wrapper.Str), :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS))
         };
         my $fails = through(%wrappers<fails>);
         LEAVE .close with $fails;
@@ -485,7 +489,7 @@ with-tmux(sub ($fixture) {
         my &pid = {
             $fixture.cmd('list-panes', '-a', '-f', '#{m:*605*,#{pane_start_command}}', '-F', '#{pane_pid}').trim
         };
-        ok eventually(&pid), 'another start has its program running';
+        ok eventually(&pid, :limit-ms(STAND-IN-MS)), 'another start has its program running';
         my $watch = ExitWatch.new(:pid(pid().Int));
         LEAVE .close with $watch;
         $cancel.cancel;
@@ -575,7 +579,7 @@ with-tmux(sub ($fixture) {
             exec-program($binary, |@*ARGS);
             RAKU
         my $keeps = LibTmux::Server.new(:binary($wrapper.Str),
-            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+            :socket-path($fixture.socket-path.Str), :timeout-ms(STAND-IN-MS));
         LEAVE $keeps.close if $keeps.defined;
         throws-like { $keeps.run-program(['/bin/sleep', '600'], :timeout-ms(200)) },
             X::LibTmux::Command, :kind<cleanup>, :outcome(Indeterminate),
