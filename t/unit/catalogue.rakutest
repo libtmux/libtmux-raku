@@ -28,6 +28,16 @@ subtest 'one ordered support policy and stable parsing' => {
         'source URL derives from the immutable commit';
 };
 
+subtest 'threads that first ask for the catalogue together all get it' => {
+    # Only a new process has not loaded it yet.
+    my $ask = 'my $go = Promise.new; my @asked = (^8).map({ start { await $go;'
+        ~ ' support-policy().releases.elems + catalogue().all-capabilities.elems } });'
+        ~ ' $go.keep(True); say (await @asked).unique.elems';
+    my $run = run $*EXECUTABLE, '-I.', '-MLibTmux::Catalogue', '-e', $ask, :out, :err;
+    is $run.out.slurp(:close).trim, '1', 'every thread got the same complete value';
+    diag $_ with $run.err.slurp(:close).lines[0];
+};
+
 subtest 'schema lookup is independent of collection membership' => {
     my $catalogue = catalogue();
     is $catalogue.field('pane', 'active').kind, 'bool', 'flags have exact Boolean codecs';

@@ -29,6 +29,9 @@
   The session is named `libtmux-program-`, the PID of the caller and eight
   hexadecimal digits. A program that cannot be executed ends with status 127 or
   126.
+- Fix calls that start at once on a new `Server`. They could fail while the
+  registry still loaded, or send tmux a command line that had lost arguments,
+  including the one that names the server.
 - Add the `run-program.raku` example, with a README section and a native
   guide section that quote it.
 - Add `capabilities.json`, generated from the capability registry, with the

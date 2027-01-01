@@ -202,13 +202,18 @@ sub build-support-policy(--> SupportPolicy:D) {
         @releases.push(ReleaseProfile.new(:$version, :$commit));
         $previous = $parsed;
     }
-    SupportPolicy.new(:releases(@releases.map({ $_<> }).List))
+    SupportPolicy.new(:releases(@releases.map({ $_<> }).eager.List))
 }
+
+# Both are built once, on first use. A state variable would show its empty value to a second
+# thread while the first still builds it.
+my Lock $loading .= new;
+my SupportPolicy $policy;
+my $catalogue;
 
 #| Return the immutable release policy without reading configuration or contacting tmux.
 sub support-policy(--> SupportPolicy:D) is export {
-    state SupportPolicy $policy = build-support-policy();
-    $policy
+    $loading.protect({ $policy //= build-support-policy() })
 }
 
 #| Typed schema lookup used by acquisition, local criteria and documentation.
@@ -470,14 +475,13 @@ sub load-catalogue(--> CatalogueData:D) {
             @options.push($previous);
         }
     }
-    CatalogueData.new(:all-fields(@fields.map({ $_<> }).List),
-        :all-relations(@relations.map({ $_<> }).List),
-        :all-capabilities(@capabilities.map({ $_<> }).List),
-        :all-options(@options.map({ $_<> }).List))
+    CatalogueData.new(:all-fields(@fields.map({ $_<> }).eager.List),
+        :all-relations(@relations.map({ $_<> }).eager.List),
+        :all-capabilities(@capabilities.map({ $_<> }).eager.List),
+        :all-options(@options.map({ $_<> }).eager.List))
 }
 
 #| Return the validated packaged catalogue; no tmux command is executed.
 sub catalogue(--> CatalogueData:D) is export {
-    state $catalogue = load-catalogue();
-    $catalogue
+    $loading.protect({ $catalogue //= load-catalogue() })
 }
