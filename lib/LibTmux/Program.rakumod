@@ -541,12 +541,15 @@ $ tmux list-sessions -f '#{m:libtmux-program-*,#{session_name}}'
 
 tmux runs a pane command of two or more arguments directly, and hands a single
 argument to the default shell. Every program is therefore started through
-C</bin/sh>, which gets the program and its arguments as positional parameters
-and replaces itself with the program, so no shell reads any part of them.
+C</usr/bin/env>, which replaces itself with the program. No shell reads any
+part of it, and every variable of C<:environment> and of tmux reaches the
+program as it is, also one whose name a shell cannot use. A program whose name
+contains C<=> or is a lone C<-> is started through C<nice> from C<PATH> too,
+because C<env> would not take such a name for a program.
 
 A program that cannot be executed is reported as an exit, the same for a
 program of one element and of several: status 127 when it is not found and 126
-when it is found but cannot be run. C</bin/sh> prints its message to the pane.
+when it is found but cannot be run. C<env> prints its message to the pane.
 
 versionadded: 0.0.2
 =end pod

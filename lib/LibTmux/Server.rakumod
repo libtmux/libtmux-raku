@@ -68,16 +68,17 @@ sub creation($name, $shell-command, $width, $height --> Invocation:D) {
     @argv.append('--', $shell-command) if $shell-command.defined;
     Invocation.new(:@argv)
 }
-# tmux hands a lone argument to the default shell and runs two or more directly, so sh
-# receives the program as parameters and replaces itself with it. Every program goes this
-# way: one that cannot be executed then ends with the status of sh, however long it is.
-# bash needs the option terminator before a name that starts with a hyphen; dash rejects it.
-my constant EXEC-PROGRAM = 'case $1 in -*) (exec -- /bin/sh -c :) 2>/dev/null && exec -- "$@";; esac; exec "$@"';
+# tmux hands a lone argument to the default shell and runs two or more directly, so env
+# receives the program and replaces itself with it. Every program goes this way: one that
+# cannot be executed then ends with the status of env, however long it is. A shell would drop
+# the variables whose names it cannot use, and change others, such as IFS. env reads a name
+# with an equals sign as a variable and a lone hyphen as an option; nice reads neither so.
 sub program-arguments(Mu $argv --> List:D) {
     invalid('A program is a nonempty list of defined strings, the first of them not empty')
         unless $argv ~~ Positional:D && $argv.elems
             && !$argv.list.first({ $_ !~~ Str:D }).defined && $argv[0].chars;
-    ('/bin/sh', '-c', EXEC-PROGRAM, 'sh', |$argv.list.map(*.Str)).List
+    my $through-nice = $argv[0] eq '-' || $argv[0].contains('=');
+    ('/usr/bin/env', '--', |(<nice -n 0 --> if $through-nice), |$argv.list.map(*.Str)).List
 }
 # Remove a program after `$failure`. A removal that fails is what the caller is told.
 sub remove-after(LibTmux::Program:D $program, Exception:D $failure, Str:D $what --> Nil) {
@@ -534,13 +535,13 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
                 (^3).map({ answers($line, ask($question)) }).first(*.elems) // ()
             };
             # The pane must keep its exit status before the program can end, so a placeholder holds it.
-            # Its command holds the name of the session, which tells its pane from any that a hook
-            # has brought into the session since.
+            # Its command sets a variable with the name of the session, which tells its pane from
+            # any that a hook has brought into the session since.
             my $name = program-session();
             $lookup = command('list-panes', '-s', '-t', "=$name:",
                 '-f', '#{m:*' ~ $name ~ '*,#{pane_start_command}}', '-F', $ids.format);
             my $creation = ask(command('new-session', '-d', '-s', $name, '-P', '-F', $ids.format,
-                '-x', $width.Str, '-y', $height.Str, '--', '/bin/sh', '-c', 'exec sleep 2147483647', $name));
+                '-x', $width.Str, '-y', $height.Str, '--', '/usr/bin/env', "$name=", 'sleep', '2147483647'));
             my $own = answers($ids, $creation)[0] // again($ids, $lookup)[0];
             unanswered($creation, 'tmux did not create a session for the program') unless $own.defined;
             $started = handle($own);
