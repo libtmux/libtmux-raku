@@ -187,6 +187,9 @@ sub nonce(--> Str:D) {
     $bytes.list.map(*.fmt('%02x')).join
 }
 
+# How often a question is put to tmux when it stops the format in it.
+my constant FORMAT-ATTEMPTS = 3;
+
 sub command-failure(Result:D $result, Str:D $kind = 'exit' --> Nil) {
     X::LibTmux::Command.new(:$kind, :outcome(Failed),
         :stdout($result.stdout), :stderr($result.stderr), :exitcode($result.exitcode),
@@ -264,20 +267,27 @@ class Runtime does Acquirer does CommandExecutor is export {
         my $command = Invocation.new(:argv([
             'run-shell', '-C', $marker ~ '#{version}/#{pid}/#{start_time}',
         ]));
-        my $result = self!dispatch($command, :!check, :$cancel, :$timeout-ms);
         my $prefix = "unknown command: $marker";
-        my $diagnostic = $result.stderr.decode('utf8-c8');
-        command-failure($result, 'identity') unless $result.exitcode == 1
-            && !$result.signal && !$result.stdout.elems
-            && $diagnostic.starts-with($prefix) && $diagnostic.ends-with("\n");
-        my $payload = $diagnostic.substr($prefix.chars, $diagnostic.chars - $prefix.chars - 1);
-        my @parts = $payload.split('/');
-        command-failure($result, 'identity') unless @parts.elems == 3
-            && @parts[0].chars && !@parts[0].contains("\n")
-            && @parts[1] ~~ /^ <[0..9]>+ $/ && @parts[1].Int > 0
-            && @parts[2] ~~ /^ <[0..9]>+ $/;
-        Map.new(daemon-version => @parts[0], pid => @parts[1].Int,
-            start-time => @parts[2].Int)
+        my $until = now + $timeout-ms / 1000;
+        my $result;
+        # From 3.7 tmux stops a format that takes 100 ms, as one can on a busy machine, and goes
+        # on with what it has: a part of the answer, or no command at all. Then it is asked again.
+        for ^FORMAT-ATTEMPTS {
+            $result = self!dispatch($command, :!check, :$cancel, :timeout-ms(self!remaining($until)));
+            my $diagnostic = $result.stderr.decode('utf8-c8');
+            last if $result.signal || $result.stdout.elems;
+            next if !$result.exitcode && !$diagnostic;
+            last unless $result.exitcode == 1
+                && $diagnostic.starts-with($prefix) && $diagnostic.ends-with("\n");
+            my $payload = $diagnostic.substr($prefix.chars, $diagnostic.chars - $prefix.chars - 1);
+            my @parts = $payload.split('/');
+            return Map.new(daemon-version => @parts[0], pid => @parts[1].Int, start-time => @parts[2].Int)
+                if @parts.elems == 3
+                    && @parts[0].chars && !@parts[0].contains("\n")
+                    && @parts[1] ~~ /^ <[0..9]>+ $/ && @parts[1].Int > 0
+                    && @parts[2] ~~ /^ <[0..9]>+ $/;
+        }
+        command-failure($result, 'identity')
     }
 
     #| Observe the daemon and client separately, verifying process identity twice.
@@ -335,8 +345,10 @@ class Runtime does Acquirer does CommandExecutor is export {
     }
 
     method !guard(Invocation:D $command, Incarnation:D $incarnation, Str:D $refusal --> Invocation:D) {
-        my $condition = '#{==:#{pid}/#{start_time},'
-            ~ $incarnation.pid ~ '/' ~ $incarnation.start-time ~ '}';
+        # tmux reads what is left of a format as empty once it has stopped it, and two empty
+        # operands are equal. The last operand is false then.
+        my $condition = '#{&&:#{==:#{pid}/#{start_time},'
+            ~ $incarnation.pid ~ '/' ~ $incarnation.start-time ~ '},1}';
         Invocation.new(:argv([
             'if-shell', '-F', $condition, $command.source, $refusal,
         ]), :max-bytes($!max-command-bytes))
@@ -379,10 +391,23 @@ class Runtime does Acquirer does CommandExecutor is export {
             $caps.require('managed-commands');
             my $refusal = 'libtmux-stale-' ~ nonce() ~ '=';
             my $guarded = self!guard($command, $incarnation, $refusal);
-            my $result = self!dispatch($guarded, :!check, :stdin($input), :$cancel,
-                :timeout-ms(self!remaining($until)));
-            if $result.exitcode == 1
-                && $result.stderr eqv Blob.new("unknown command: $refusal\n".encode.list) {
+            my $result;
+            my $same = True;
+            # tmux can stop the check as well. The command did not run then, so when the daemon is
+            # still the same one it is sent again.
+            for ^FORMAT-ATTEMPTS {
+                $result = self!dispatch($guarded, :!check, :stdin($input), :$cancel,
+                    :timeout-ms(self!remaining($until)));
+                last unless $result.exitcode == 1
+                    && $result.stderr eqv Blob.new("unknown command: $refusal\n".encode.list);
+                $result = Nil;
+                my $now = self!probe(:$cancel, :timeout-ms(self!remaining($until)));
+                last unless $same = $now<pid> == $incarnation.pid && $now<start-time> == $incarnation.start-time;
+            }
+            X::LibTmux::Command.new(:kind<identity>, :outcome(NotStarted),
+                :message('tmux did not finish the check of its identity, so the command did not run')).throw
+                if $same && !$result.defined;
+            unless $result.defined {
                 self!invalidate;
                 X::LibTmux::StaleReference.new(
                     :message('Daemon changed before the guarded command was dispatched')).throw;
@@ -455,7 +480,9 @@ Persistent control connections provide a separate, connection-bound lifetime.
 
 Identity probes use a nonce-bearing invalid command with an equals sign and
 hyphen. They cannot match tmux command-alias keys or trigger display-message
-hooks. Normal dispatch of canonical built-in commands is assumed; this is not
+hooks. From 3.7 tmux stops a format after 100 milliseconds, so an unfinished
+answer is asked for again, at most three times, and a check that tmux did not
+finish counts as failed. Normal dispatch of canonical built-in commands is assumed; this is not
 a protocol for authenticating a hostile daemon or rewriting its configuration.
 
 Closing Runtime stops its owned clients. It does not stop the tmux daemon or

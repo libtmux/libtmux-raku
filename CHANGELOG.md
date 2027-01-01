@@ -32,6 +32,9 @@
 - Fix calls that start at once on a new `Server`. They could fail while the
   registry still loaded, or send tmux a command line that had lost arguments,
   including the one that names the server.
+- Fix calls that failed on a busy machine with tmux 3.7 or newer. tmux stops a
+  format after 100 ms, and the library then could not identify the daemon or
+  took it for another one. It now asks again.
 - Add the `run-program.raku` example, with a README section and a native
   guide section that quote it.
 - Add `capabilities.json`, generated from the capability registry, with the
