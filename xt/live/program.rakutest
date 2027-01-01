@@ -117,12 +117,20 @@ with-tmux(sub ($fixture) {
     };
 
     subtest 'a pipe of someone else gets all the output before the pane goes' => {
-        # The reader starts late, and the output is more than the system keeps for a pipe.
+        # The reader starts ten seconds after tmux knows how the program ended, and the output
+        # is more than the system keeps for a pipe.
         my $log = $fixture.directory.add('piped');
-        LEAVE $log.unlink if $log.defined && $log.e;
+        my $reader = $fixture.directory.add('late-reader');
+        LEAVE .unlink for ($log, $reader).grep({ .defined && .e });
         LEAVE $fixture.cmd('set-hook', '-gu', 'after-new-session');
-        $fixture.cmd('set-hook', '-g', 'after-new-session', "pipe-pane 'sleep 4; exec cat >> $log'");
-        my $run = $server.run-program(['/bin/sh', '-c', 'sleep 0.5; seq 1 40000; exit 7']);
+        $reader.spurt(qq:to/SH/);
+            while status=\$('{$fixture.binary}' -S '{$fixture.socket-path}' display-message -p -t "\$1" '#\{pane_dead_status}') &&
+                [ "\$status" != 7 ]; do sleep 0.1; done
+            sleep 10
+            exec cat >> '$log'
+            SH
+        $fixture.cmd('set-hook', '-g', 'after-new-session', "pipe-pane \"exec /bin/sh $reader '#\{pane_id}'\"");
+        my $run = $server.run-program(['/bin/sh', '-c', 'seq 1 40000; exit 7']);
         is $run.exit.exitcode, 7, 'the run reports the status';
         is-deeply panes(), $fixture-panes, 'and has removed the pane';
         ok eventually({ $log.e && ($log.lines.tail // '') eq '40000' }, :limit-ms(20_000)),
