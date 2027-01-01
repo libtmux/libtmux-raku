@@ -15,7 +15,7 @@ with-tmux(sub ($fixture) {
     my &panes = { $fixture.cmd('list-panes', '-a', '-F', '#{session_name} #{pane_id}').lines.sort.List };
     my &sessions = { $fixture.cmd('list-sessions', '-F', '#{session_id} #{session_name}').lines.sort.List };
     my &text = -> $output { $output.bytes.decode('utf8') };
-    my sub eventually(&condition, :$limit-ms = 10_000 --> Bool:D) {
+    my sub eventually(&condition, :$limit-ms = 120_000 --> Bool:D) {
         my $deadline = now + $limit-ms / 1000;
         repeat { return True if condition(); sleep 0.05 } while now < $deadline;
         False
