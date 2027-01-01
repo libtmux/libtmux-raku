@@ -59,4 +59,32 @@ subtest 'an answer is found by its own line' => {
     is found("LTM1/%1/12/END\n").elems, 0, 'nor is a line that another question asked for';
 };
 
+subtest 'a few uses of tmux run at once and the others follow in order' => {
+    my $lock = Lock.new;
+    my ($now, $most) = 0, 0;
+    my @order;
+    my $hold = Promise.new;
+    my &use = -> $n {
+        start in-turn({
+            $lock.protect({ @order.push($n); $most max= ++$now });
+            await $hold;
+            $lock.protect({ $now-- });
+            die "use $n" if $n == 1;
+            $n
+        })
+    };
+    my @uses;
+    for ^10 -> $n {
+        @uses.push(use($n));
+        # Each asks before the next one does.
+        sleep 0.05;
+    }
+    is @order.elems, 4, 'four run';
+    $hold.keep(True);
+    is-deeply @uses.map({ (try await $_) // $!.message }).List, (0, 'use 1', |(2 .. 9)), 'each gives its own result';
+    is $most, 4, 'never more than four';
+    is-deeply @order[^4].sort.List, (0, 1, 2, 3), 'the first ones came first';
+    is in-turn({ 'free' }), 'free', 'and a failure gives its turn back';
+};
+
 done-testing;

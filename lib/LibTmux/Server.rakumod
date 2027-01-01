@@ -90,6 +90,13 @@ sub remove-after(LibTmux::Program:D $program, Exception:D $failure, Str:D $what 
         }
     }
 }
+# The exception that `&body` ends with, if any. A cleanup awaits, and in a CATCH of a pool
+# thread that can run the rest twice, so it comes after this.
+sub failure-of(&body --> Exception) {
+    my Exception $failure;
+    try { body(); CATCH { default { $failure = $_ } } }
+    $failure
+}
 # The name is chosen before tmux is asked, so a session whose creation reply was lost
 # can still be found: the prefix, the PID of the caller and eight random digits.
 sub program-session(--> Str:D) {
@@ -502,47 +509,41 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
         unless $directory === Str || $directory ~~ Str:D;
     invalid('environment must map names to values') unless $environment ~~ Associative:D;
     my $spawn = spawn-arguments(:$directory, :$environment);
-    self!operation(-> $deadline {
-        my $observation = self!observation($deadline, :$cancel);
-        # The class that declares the method is the one the registry names, also in a subclass.
-        require-api($observation.capabilities, ::?CLASS.^name ~ '.start-program-async');
-        my $identity = $observation.incarnation;
-        my &command = -> *@argv { Invocation.new(:@argv, :max-bytes($!max-command-bytes)) };
-        # A user's hook can fail or print although tmux did the work, so the answer decides.
-        my &ask = -> $command { $!runtime.execute($command, :incarnation($identity), :$cancel, :$deadline, :!check) };
-        my &answers = -> $line, $reply { $line.found($reply.stdout.decode('utf8-c8')).map(*.value).List };
-        # tmux can cut an answer short; it is then asked for again.
-        my &again = -> $line, $question {
-            (^3).map({ answers($line, ask($question)) }).first(*.elems) // ()
-        };
-        # The pane must keep its exit status before the program can end, so a placeholder holds it.
-        # Its command holds the name of the session, which tells its pane from any that a hook
-        # has brought into the session since.
-        my $name = program-session();
+    self!operation(-> $ {
         my $ids = ReplyLine.new(:formats(('#{session_id}', '#{pane_id}')));
-        my $lookup = command('list-panes', '-s', '-t', "=$name:",
-            '-f', '#{m:*' ~ $name ~ '*,#{pane_start_command}}', '-F', $ids.format);
+        my &answers = -> $line, $reply { $line.found($reply.stdout.decode('utf8-c8')).map(*.value).List };
+        my $identity;
+        my $lookup;
+        my $started;
+        my $said;
         my &handle = -> $own {
             LibTmux::Program.new(:endpoint($!runtime.endpoint), :incarnation($identity),
                 :session-id($own[0]), :pane-id($own[1]))
         };
-        my $started;
-        {
+        my $failure = failure-of({ in-turn({
+            my $deadline = now + $!runtime.timeout-ms / 1000;
+            my $observation = self!observation($deadline, :$cancel);
+            # The class that declares the method is the one the registry names, also in a subclass.
+            require-api($observation.capabilities, ::?CLASS.^name ~ '.start-program-async');
+            $identity = $observation.incarnation;
+            my &command = -> *@argv { Invocation.new(:@argv, :max-bytes($!max-command-bytes)) };
+            # A user's hook can fail or print although tmux did the work, so the answer decides.
+            my &ask = -> $command { $!runtime.execute($command, :incarnation($identity), :$cancel, :$deadline, :!check) };
+            # tmux can cut an answer short; it is then asked for again.
+            my &again = -> $line, $question {
+                (^3).map({ answers($line, ask($question)) }).first(*.elems) // ()
+            };
+            # The pane must keep its exit status before the program can end, so a placeholder holds it.
+            # Its command holds the name of the session, which tells its pane from any that a hook
+            # has brought into the session since.
+            my $name = program-session();
+            $lookup = command('list-panes', '-s', '-t', "=$name:",
+                '-f', '#{m:*' ~ $name ~ '*,#{pane_start_command}}', '-F', $ids.format);
             my $creation = ask(command('new-session', '-d', '-s', $name, '-P', '-F', $ids.format,
                 '-x', $width.Str, '-y', $height.Str, '--', '/bin/sh', '-c', 'exec sleep 2147483647', $name));
             my $own = answers($ids, $creation)[0] // again($ids, $lookup)[0];
             unanswered($creation, 'tmux did not create a session for the program') unless $own.defined;
             $started = handle($own);
-            CATCH {
-                default {
-                    # tmux can have created the session although its client was stopped.
-                    my $left = try answers($ids, $!runtime.execute($lookup, :incarnation($identity), :!check))[0];
-                    remove-after(handle($left), $_, 'The start failed') if $left.defined;
-                    .rethrow
-                }
-            }
-        }
-        {
             my @option = 'set-option', '-p', '-t', $started.pane-id;
             # What a global hook prints after a capture would be read as output.
             ask(command(|@option, 'remain-on-exit', 'on')
@@ -556,12 +557,20 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
             my &pid = -> @answers { @answers.first({ .[0] ~~ /^ <[1..9]> <[0..9]>* $/ && .[1] eq 'on' }) };
             my $start = ask(command('respawn-pane', '-k', '-t', $started.pane-id, |$spawn, '--', |$program)
                 but FollowedBy((|hold-program($started.pane-id), $question)));
-            my $said = pid(answers($noted, $start)) // pid(again($noted, $question));
+            $said = pid(answers($noted, $start)) // pid(again($noted, $question));
             unanswered($start, 'tmux did not start the program') unless $said.defined;
-            # The handle without a PID removes what a start that failed left in its own pane.
-            CATCH { default { remove-after($started, $_, 'The start failed'); .rethrow } }
-            $started.clone(:pid($said[0].Int))
+        }) });
+        if $failure.defined {
+            # tmux can have created the session although its client was stopped. The handle
+            # without a PID removes what a start that failed left in its own pane.
+            if $lookup.defined && !$started.defined {
+                my $left = try in-turn({ $!runtime.execute($lookup, :incarnation($identity), :!check) });
+                $started = handle($_) with $left.defined ?? answers($ids, $left)[0] !! Nil;
+            }
+            remove-after($started, $failure, 'The start failed') if $started.defined;
+            $failure.rethrow;
         }
+        $started.clone(:pid($said[0].Int))
     })
 }
 #| Run a program to its end: start it, wait, read bounded output and remove its session.
@@ -584,35 +593,32 @@ method run-program-async(Mu $argv, Mu :$timeout-ms = Int, Mu :$max-lines = 2000,
         my $program = $started.result;
         my LibTmux::Program::Exit $exit;
         my $completion;
-        {
+        my $failure = failure-of({
             $exit = $program.wait(:$timeout-ms, :$cancel);
             $completion = LibTmux::Program::Completion.new(:$exit,
                 :output($program.capture(:$max-lines, :$max-bytes)));
-            CATCH {
-                default {
-                    # A wait that stopped left the program running; the run ends it.
-                    my $met = $_ ~~ X::LibTmux::Command && .kind eq any(<timeout cancelled>)
-                        ?? "The run met its {.kind eq 'timeout' ?? 'deadline' !! 'cancellation'}"
-                        !! Str;
-                    remove-after($program, $_, $met // 'The run failed');
-                    $met.defined
-                        ?? .clone(:outcome(Indeterminate), :message("$met; the program was ended")).throw
-                        !! .rethrow
-                }
-            }
+        });
+        if $failure.defined {
+            # A wait that stopped left the program running; the run ends it.
+            my $met = $failure ~~ X::LibTmux::Command && $failure.kind eq any(<timeout cancelled>)
+                ?? "The run met its {$failure.kind eq 'timeout' ?? 'deadline' !! 'cancellation'}"
+                !! Str;
+            my $unremoved = failure-of({ remove-after($program, $failure, $met // 'The run failed') });
+            $failure = $unremoved.defined ?? $unremoved
+                !! $met.defined ?? $failure.clone(:outcome(Indeterminate), :message("$met; the program was ended"))
+                !! $failure;
+        } else {
+            $failure = failure-of({ $program.close });
         }
-        $program.close;
         # A failure after the program ended does not take its exit from the caller.
-        CATCH {
-            default {
-                .rethrow unless $exit.defined;
-                X::LibTmux::Command.new(:kind($_ ~~ X::LibTmux::Command ?? .kind !! 'process'),
-                    :outcome($_ ~~ X::LibTmux::Command ?? .outcome !! Indeterminate),
-                    :exitcode($exit.exitcode), :signal($exit.signal), :cause($_),
-                    :message('The program ended with ' ~ ($exit.signal.defined
-                        ?? "signal {$exit.signal}" !! "status {$exit.exitcode}")
-                        ~ ", but the run failed: {.message}")).throw
-            }
+        with $failure {
+            .rethrow unless $exit.defined;
+            X::LibTmux::Command.new(:kind($_ ~~ X::LibTmux::Command ?? .kind !! 'process'),
+                :outcome($_ ~~ X::LibTmux::Command ?? .outcome !! Indeterminate),
+                :exitcode($exit.exitcode), :signal($exit.signal), :cause($_),
+                :message('The program ended with ' ~ ($exit.signal.defined
+                    ?? "signal {$exit.signal}" !! "status {$exit.exitcode}")
+                    ~ ", but the run failed: {.message}")).throw
         }
         $completion
     })

@@ -19,8 +19,8 @@ with-tmux(sub ($fixture) {
         repeat { return True if condition(); sleep 0.05 } while now < $deadline;
         False
     }
-    # A stand-in for tmux starts Raku for every command, which takes seconds on a busy
-    # machine. This only ends a case that hangs.
+    # A stand-in for tmux starts Raku for every command, and many runs at once share the
+    # machine. On a busy one that takes seconds. This only ends a case that hangs.
     my constant STAND-IN-MS = 300_000;
     # tmux stops reading a pane when its program ends, so a program that prints waits here
     # until tmux holds its last line; the count ends a wait for a line that never comes.
@@ -439,6 +439,16 @@ with-tmux(sub ($fixture) {
         LEAVE $fixture.cmd('set-hook', '-gu', 'window-linked');
         my @runs = (^5).map: -> $status { $server.run-program(['/bin/sh', '-c', "exit $status"]).exit.exitcode };
         is-deeply @runs.List, (0, 1, 2, 3, 4), 'every run reports its own program';
+        is-deeply panes(), $fixture-panes, 'and leaves nothing behind';
+    };
+
+    subtest 'many runs at once each report their own program' => {
+        my $many = LibTmux::Server.new(:$binary, :socket-path($fixture.socket-path.Str),
+            :timeout-ms(STAND-IN-MS));
+        LEAVE $many.close if $many.defined;
+        my @runs = (^16).map(-> $status { $many.run-program-async(['/bin/sh', '-c', "sleep 0.2; exit $status"]) });
+        my @exits = @runs.map({ my $run = try await $_; $run.defined ?? $run.exit.exitcode !! $!.message });
+        is-deeply @exits, [^16], 'every run reports its own program';
         is-deeply panes(), $fixture-panes, 'and leaves nothing behind';
     };
 

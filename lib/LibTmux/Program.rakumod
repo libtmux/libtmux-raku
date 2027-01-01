@@ -58,6 +58,28 @@ sub signal-number(Str:D $text --> Int:D) {
     $known.Int
 }
 
+# Every question to tmux is a process of its own. Many at once are no faster than a few, and
+# each would spend its time limit waiting for the others.
+my Lock $turns .= new;
+my Int $free-turns = 4;
+my Promise @waiting;
+
+#| Run one short use of tmux once it is its turn, in the order of the calls. The time limit
+#| of a command starts inside, so that it does not count the wait.
+sub in-turn(&body) is export(:internals) {
+    my $turn = $turns.protect({
+        if $free-turns { $free-turns--; Promise } else { @waiting.push(Promise.new); @waiting[*-1] }
+    });
+    await $turn if $turn.defined;
+    my $value;
+    my $failure;
+    try { $value = body(); CATCH { default { $failure = $_ } } }
+    my $next = $turns.protect({ if @waiting { @waiting.shift } else { $free-turns++; Promise } });
+    $next.keep(True) if $next.defined;
+    $failure.rethrow if $failure.defined;
+    $value
+}
+
 #| Read pane_dead_status and pane_dead_signal; undefined until tmux records either.
 sub program-exit(Int $status, Str $signal --> Exit) is export(:internals) {
     return Exit.new(:signal(signal-number($signal))) if $signal.defined;
@@ -181,8 +203,13 @@ method !gate(Str:D $method --> Nil) {
 
 method !with-runtime(&body) {
     my $runtime = Runtime.new(:endpoint($!endpoint));
-    LEAVE $runtime.close if $runtime.defined;
-    body($runtime)
+    my $value;
+    my $failure;
+    try { $value = body($runtime); CATCH { default { $failure = $_ } } }
+    # Closing awaits. In a LEAVE or a CATCH of a pool thread that can run the rest twice.
+    $runtime.close;
+    $failure.rethrow if $failure.defined;
+    $value
 }
 
 # FORMAT that is true for the program's pane.
@@ -201,7 +228,7 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
     my $lost = False;
     # An answer that tmux cut short is asked for again.
     for ^3 {
-        $reply = $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check);
+        $reply = in-turn({ $runtime.execute($command, :incarnation($!incarnation), :$cancel, :!check) });
         my $text = $reply.stdout.decode('latin1');
         with $line.found($text)[0] -> $found {
             my ($holds, $dead, $status, $signal, $pid, $rows, $limit, $counted) = $found.value.list;
@@ -357,10 +384,10 @@ method close(--> Nil) is single-operation {
             }
             LEAVE native-close($fd) if $fd >= 0;
             # tmux checks and removes in one step, so a pane respawned until then stays.
-            $runtime.execute(Invocation.new(:argv(['if-shell', '-F', '-t', $!pane-id,
+            in-turn({ $runtime.execute(Invocation.new(:argv(['if-shell', '-F', '-t', $!pane-id,
                 '#{&&:' ~ self!mine ~ ',' ~ HOLDS ~ '}',
                 Invocation.new(:argv(['kill-pane', '-t', $!pane-id])).source])),
-                :incarnation($!incarnation), :!check);
+                :incarnation($!incarnation), :!check) });
             X::LibTmux::Command.new(:kind<cleanup>, :outcome(Failed),
                 :message('The pane of this program could not be removed')).throw
                 if self!state($runtime).defined;
@@ -394,7 +421,10 @@ method close(--> Nil) is single-operation {
 A Program names one program in one daemon incarnation and holds no process and
 no descriptor. C<Server.start-program> creates a detached session for it and
 returns this handle, and C<Server.run-program> does the whole run in one call.
-A method that talks to tmux opens a short-lived client and closes it.
+A method that talks to tmux opens a short-lived client and closes it. At most
+four of these uses of tmux run at once in one process and the others wait their
+turn, so with many programs at once a deadline or a cancellation can take
+effect late.
 
 C<pid> is the program's process ID. Once something else has respawned the pane,
 with another program, with the same one or with none, C<wait>, C<capture> and
