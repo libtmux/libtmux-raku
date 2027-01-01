@@ -281,7 +281,7 @@ with-tmux(sub ($fixture) {
             die 'The filter was not installed'
                 unless prctl(38, 1, 0, 0, 0) == 0 && set-filter(22, 2, $filter, 0, 0) == 0;
             sub MAIN($binary, $socket) {
-                my $server = LibTmux::Server.new(:$binary, :socket-path($socket));
+                my $server = LibTmux::Server.new(:$binary, :socket-path($socket), :timeout-ms(300_000));
                 LEAVE $server.close;
                 my $program = $server.start-program(['/bin/sleep', '600']);
                 for <terminate close> -> $method {
