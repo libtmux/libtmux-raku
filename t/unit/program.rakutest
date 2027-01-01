@@ -59,7 +59,7 @@ subtest 'an answer is found by its own line' => {
     is found("LTM1/%1/12/END\n").elems, 0, 'nor is a line that another question asked for';
 };
 
-subtest 'a few uses of tmux run at once and the others follow in order' => {
+subtest 'a few uses of tmux run at once and the others wait' => {
     my $lock = Lock.new;
     my ($now, $most) = 0, 0;
     my @order;
@@ -76,8 +76,8 @@ subtest 'a few uses of tmux run at once and the others follow in order' => {
     my @uses;
     for ^10 -> $n {
         @uses.push(use($n));
-        # Each asks before the next one does.
-        sleep 0.05;
+        # Each of the first four has its turn before the next one asks.
+        sleep 0.01 until $lock.protect({ @order.elems }) == min($n + 1, 4);
     }
     is @order.elems, 4, 'four run';
     $hold.keep(True);

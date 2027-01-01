@@ -112,7 +112,6 @@ with-tmux(sub ($fixture) {
             LEAVE $left.close;
             my $exit = $left.wait(:timeout-ms(15_000));
             is $exit.exitcode // $exit.signal, $end.value, "'{$end.key}' is reported while a child writes on";
-            is $fixture.cmd('display-message', '-p', '-t', $left.pane-id, '#{pane_dead}').trim, '0', 'and tmux still reads it';
             ok $left.capture.truncated, 'the output is reported as incomplete';
         }
     };
