@@ -95,7 +95,8 @@ with-tmux(sub ($fixture) {
     subtest 'a known exit is reported while tmux keeps the pane open' => {
         # tmux does not mark a pane dead while output is unread, which a child that writes on
         # can cause, or while a pipe holds output. This pipe is never read, so it always does.
-        my $program = $server.start-program(['/bin/sh', '-c', 'read go; seq 1 100000; exit 7']);
+        # The output is more than a pipe takes and less than the history.
+        my $program = $server.start-program(['/bin/sh', '-c', 'read go; seq -f %01000g 1 120; exit 7']);
         LEAVE $program.close;
         $fixture.cmd('pipe-pane', '-t', $program.pane-id, 'exec sleep 120');
         $fixture.cmd('send-keys', '-t', $program.pane-id, 'Enter');
@@ -398,6 +399,9 @@ with-tmux(sub ($fixture) {
             $fixture.cmd('rename-window', '-t', $program.pane-id, 'again');
             ok eventually({ says($program, '#{pane_dead} #{pane_dead_status}') eq '1 42' }), 'a hook ran it again';
             $fixture.cmd('set-hook', '-gu', 'window-renamed');
+            # The system can give a second run the same terminal. This makes it so.
+            $fixture.cmd('set-option', '-p', '-F', '-t', $program.pane-id, '@libtmux-program-command',
+                '#{pane_tty} #{pane_start_command}') if $ending eq 'exit 5';
             left-alone($program, "a second run that a hook started after '$ending'");
             run('kill', '-9', $program.pid.Str) unless $ending eq 'exit 5';
             $ran.unlink;
