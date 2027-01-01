@@ -104,6 +104,16 @@ with-tmux(sub ($fixture) {
         is $program.wait(:timeout-ms(30_000)).exitcode, 7, 'the wait reports the status';
         is says(), '0 7', 'and did not need the pane to be dead';
         nok $program.terminate, 'the program has ended';
+        ok $program.capture.truncated, 'its output is reported as incomplete';
+        # A child that writes without a pause keeps the terminal unread in the same way.
+        for 'exit 7' => 7, 'kill -TERM $$' => 15 -> $end {
+            my $left = $server.start-program(['/bin/sh', '-c', "timeout -s KILL 20 yes bg & sleep 0.3; {$end.key}"]);
+            LEAVE $left.close;
+            my $exit = $left.wait(:timeout-ms(15_000));
+            is $exit.exitcode // $exit.signal, $end.value, "'{$end.key}' is reported while a child writes on";
+            is $fixture.cmd('display-message', '-p', '-t', $left.pane-id, '#{pane_dead}').trim, '0', 'and tmux still reads it';
+            ok $left.capture.truncated, 'the output is reported as incomplete';
+        }
     };
 
     subtest 'a program that cannot be executed ends one way, alone or with arguments' => {

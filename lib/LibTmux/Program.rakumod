@@ -264,8 +264,9 @@ method !state(Runtime:D $runtime, Invocation :$first = Invocation, Cancellation 
                     '-t', $!pane-id])), :incarnation($!incarnation), :$cancel, :!check) }).outcome == Complete;
             return PaneState.new(:dead($dead eq '1'), :status($status ?? $status.Int !! Int),
                 :signal($signal || Str), :pid($pid ?? $pid.Int !! Int), :rows($rows.Int),
-                # The alternate screen hides the rows of the main one.
-                :discarded($alternate eq '1'
+                # The alternate screen hides the rows of the main one, and a child that writes on
+                # keeps tmux from reading the rest of an ended program's output.
+                :discarded($alternate eq '1' || ($exit.defined && $dead ne '1')
                     || history-discarded($rows.Int, $limit.Int, $counted ?? $counted.Int !! Int)),
                 :printed($text.split("\n").head($found.key).map(* ~ "\n").join.encode('latin1')));
         }
@@ -513,7 +514,7 @@ does not say whether it discarded any. There C<truncated> is also True when more
 than nine tenths of the history are in use, and it can miss rows when someone
 resized the pane. On every release it is True for a pane without a history, and
 while the pane shows the alternate screen, which hides the last rows of the
-main one.
+main one, or while tmux has not read all that an ended program left.
 
 The end of a program's output can be missing from every capture, and from the
 output C<run-program> returns, when the program ends right after writing it:
