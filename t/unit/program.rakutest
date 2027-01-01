@@ -34,4 +34,16 @@ subtest 'a capture keeps the newest lines and bytes' => {
     ok $older.truncated, 'rows above the capture are reported even inside the line bound';
 };
 
+subtest 'an answer is found by its own line' => {
+    my $line = ReplyLine.new(:formats(('#{pane_id}', '#{pane_pid}')));
+    my ($mark, $end) = $line.format.split('/#{pane_id}/#{pane_pid}/');
+    is $end, 'END', 'the line has an end';
+    my &found = -> $reply { $line.found($reply).map({ .key, .value.List }).List };
+    is-deeply found("noise\n$mark/%1/12/END\nmore noise\n"), ((1, ('%1', '12')),), 'between what hooks print';
+    is-deeply found("$mark/%1//END\n"), ((0, ('%1', '')),), 'also with an empty value';
+    is found("$mark/%1/1").elems, 0, 'a line that was cut short is not an answer';
+    is found("$mark/%1/END\n").elems, 0, 'nor is one with a value missing';
+    is found("LTM1/%1/12/END\n").elems, 0, 'nor is a line that another question asked for';
+};
+
 done-testing;

@@ -305,6 +305,11 @@ with-tmux(sub ($fixture) {
         left-alone($detached, 'another program without a terminal');
         nok $watch.wait(:timeout-ms(0)), 'and that program still runs';
         run('kill', '-9', $watch.pid.Str) unless $watch.wait(:timeout-ms(0));
+        if $release.at-least(parse-tmux-version('3.8')) {
+            my $emptied = $server.start-program(['/bin/sh', '-c', 'echo mine; exec sleep 600']);
+            $fixture.cmd('respawn-pane', '-k', '-E', '-t', $emptied.pane-id);
+            left-alone($emptied, 'a pane emptied with respawn-pane -E');
+        }
         is-deeply panes(), $fixture-panes, 'the daemon is as it was once the panes are removed by hand';
     };
 
@@ -342,20 +347,98 @@ with-tmux(sub ($fixture) {
         like $fixture.cmd('show-hooks', '-gw', 'pane-died'), / 'respawn-pane' /, 'the hook is as it was';
     };
 
-    subtest 'a start that fails removes the program it had started' => {
-        # This stand-in runs the respawn, which arrives inside a guarded command, and reports a failure.
-        my $wrapper = $fixture.directory.add('fails-respawn');
-        LEAVE $wrapper.unlink if $wrapper.defined && $wrapper.e;
-        write-wrapper($wrapper, q:to/RAKU/, :$binary);
-            if @*ARGS.first(*.contains('respawn-pane')).defined { run $binary, |@*ARGS; exit 1 }
+    subtest 'a hook that fails or prints does not stop a run' => {
+        for <after-new-session after-set-option after-list-panes after-capture-pane> -> $hook {
+            for 'run-shell "exit 1"', 'display-message -p noise' -> $command {
+                $fixture.cmd('set-hook', '-g', $hook, $command);
+                LEAVE $fixture.cmd('set-hook', '-gu', $hook);
+                my $run;
+                lives-ok { $run = $server.run-program(['/bin/sh', '-c', "echo out; {shown('out')}; exit 3"]) },
+                    "$hook: $command: the run ends";
+                is $run.?exit.?exitcode, 3, 'with its own status';
+                is ($run.defined ?? text($run.output) !! Str), "out\n", 'and its own output';
+            }
+        }
+        is-deeply panes(), $fixture-panes, 'no session is left behind';
+    };
+
+    subtest 'a hook that keeps tmux waiting does not disturb a run' => {
+        # tmux runs such a hook in a queue of its own, together with the pane-created hook.
+        $fixture.cmd('set-hook', '-g', 'window-linked', 'run-shell "sleep 0.5"');
+        LEAVE $fixture.cmd('set-hook', '-gu', 'window-linked');
+        my @runs = (^5).map: -> $status { $server.run-program(['/bin/sh', '-c', "exit $status"]).exit.exitcode };
+        is-deeply @runs.List, (0, 1, 2, 3, 4), 'every run reports its own program';
+        is-deeply panes(), $fixture-panes, 'and leaves nothing behind';
+    };
+
+    subtest 'a hook that splits the new window keeps its own pane' => {
+        $fixture.cmd('set-hook', '-g', 'after-new-session', 'split-window -hb "sleep 604"');
+        LEAVE $fixture.cmd('set-hook', '-gu', 'after-new-session');
+        is $server.run-program(['/bin/sh', '-c', 'exit 3']).exit.exitcode, 3, 'the run reports its own program';
+        my @left = $fixture.cmd('list-panes', '-a', '-F', '#{session_name} #{pane_start_command}').lines
+            .grep(*.starts-with('libtmux-program-'));
+        is-deeply @left.map(*.words[1..*].join(' ')).List, ('"sleep 604"',), 'and leaves what the hook added';
+        $fixture.cmd('kill-session', '-t', '=' ~ @left[0].words[0]);
+    };
+
+    subtest 'an answer that tmux cuts short is asked for again' => {
+        # This stand-in drops the end of the first answer to each command, as tmux 3.7 can.
+        my $wrapper = $fixture.directory.add('cuts-answers');
+        my $cut = $fixture.directory.add('cuts-answers.done');
+        LEAVE { .unlink if .defined && .e for $wrapper, $cut }
+        write-wrapper($wrapper, q:to/RAKU/, :$binary, :cut($cut.Str));
+            my $command = <new-session respawn-pane list-panes>.first(-> $name { @*ARGS.first(*.contains($name)).defined });
+            my $done = $cut.IO.e ?? $cut.IO.lines.Set !! Set.new;
+            exec-program($binary, |@*ARGS) if !$command.defined || $done{$command};
+            my $answer = run($binary, |@*ARGS, :out).out.slurp(:close);
+            $cut.IO.spurt("$command\n", :append);
+            print $answer.trim-trailing.chop(6) ~ "\n";
+            RAKU
+        my $cuts = LibTmux::Server.new(:binary($wrapper.Str),
+            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
+        LEAVE $cuts.close if $cuts.defined;
+        my $run;
+        lives-ok { $run = $cuts.run-program(['/bin/sh', '-c', 'exit 3']) }, 'the run ends';
+        is $run.?exit.?exitcode, 3, 'with the status of its program';
+        is-deeply $cut.lines.sort.List, <list-panes new-session respawn-pane>, 'and each answer was cut once';
+        is-deeply panes(), $fixture-panes, 'no session is left behind';
+    };
+
+    subtest 'a start that does not finish removes what it had started' => {
+        # One stand-in lets the respawn fail. The other runs it and never answers.
+        my %wrappers = <fails hangs>.map({ $_ => $fixture.directory.add("respawn-$_") });
+        LEAVE { .unlink if .e for %wrappers.values }
+        write-wrapper(%wrappers<fails>, q:to/RAKU/, :$binary);
+            if @*ARGS.first(*.contains('respawn-pane')).defined { note 'respawn pane failed: no more'; exit 1 }
             exec-program($binary, |@*ARGS);
             RAKU
-        my $fails = LibTmux::Server.new(:binary($wrapper.Str),
-            :socket-path($fixture.socket-path.Str), :timeout-ms(60_000));
-        LEAVE $fails.close if $fails.defined;
-        throws-like { $fails.start-program(['/bin/sleep', '600']) }, X::LibTmux::Command,
-            :kind<exit>, 'the failure is reported';
+        write-wrapper(%wrappers<hangs>, q:to/RAKU/, :$binary);
+            if @*ARGS.first(*.contains('respawn-pane')).defined { run $binary, |@*ARGS, :out; sleep 600 }
+            exec-program($binary, |@*ARGS);
+            RAKU
+        my &through = -> $wrapper {
+            LibTmux::Server.new(:binary($wrapper.Str), :socket-path($fixture.socket-path.Str), :timeout-ms(60_000))
+        };
+        my $fails = through(%wrappers<fails>);
+        LEAVE .close with $fails;
+        throws-like { $fails.start-program(['/bin/sleep', '605']) }, X::LibTmux::Command,
+            :kind<exit>, :message(/ 'did not start the program: respawn pane failed: no more' /),
+            'the failure is reported with its reason';
         is-deeply panes(), $fixture-panes, 'and nothing is left of the start';
+        my $hangs = through(%wrappers<hangs>);
+        LEAVE .close with $hangs;
+        my $cancel = Cancellation.new;
+        my $start = $hangs.start-program-async(['/bin/sleep', '605'], :$cancel);
+        my &pid = {
+            $fixture.cmd('list-panes', '-a', '-f', '#{m:*605*,#{pane_start_command}}', '-F', '#{pane_pid}').trim
+        };
+        ok eventually(&pid), 'another start has its program running';
+        my $watch = ExitWatch.new(:pid(pid().Int));
+        LEAVE .close with $watch;
+        $cancel.cancel;
+        throws-like { await $start }, X::LibTmux::Command, :kind<cancelled>, 'its cancellation is reported';
+        ok $watch.wait(:timeout-ms(0)), 'its program has ended';
+        is-deeply panes(), $fixture-panes, 'and nothing is left of that start either';
     };
 
     subtest 'the session a start creates is found by its name' => {
