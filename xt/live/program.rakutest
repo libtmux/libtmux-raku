@@ -669,6 +669,7 @@ with-tmux(sub ($fixture) {
         my $name = $fixture.cmd('display-message', '-p', '-t', $program.pane-id, '#{session_name}').chomp;
         like $name, / ^ 'libtmux-program-' $($*PID) '-' <xdigit> ** 8 $ /,
             'the name is the prefix, the PID of the caller and eight digits';
+        is $program.timeout-ms, 60_000, 'the handle keeps the time limit of its Server';
         is-deeply $fixture.cmd('list-sessions', '-f', '#{m:libtmux-program-*,#{session_name}}',
             '-F', '#{session_name}').lines.List, ($name,), 'the documented listing finds it';
     };

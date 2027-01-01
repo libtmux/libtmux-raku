@@ -519,7 +519,7 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
         my $said;
         my &handle = -> $own {
             LibTmux::Program.new(:endpoint($!runtime.endpoint), :incarnation($identity),
-                :session-id($own[0]), :pane-id($own[1]))
+                :session-id($own[0]), :pane-id($own[1]), :timeout-ms($!runtime.timeout-ms))
         };
         my $failure = failure-of({ in-turn({
             my $deadline = now + $!runtime.timeout-ms / 1000;
@@ -566,7 +566,7 @@ method start-program-async(Mu $argv, Mu :$directory = Str, Mu :$environment = Ma
             # without a PID removes what a start that failed left in its own pane.
             if $lookup.defined && !$started.defined {
                 # This Server can be closing, so the question has a runtime of its own.
-                my $runtime = Runtime.new(:endpoint($!runtime.endpoint));
+                my $runtime = Runtime.new(:endpoint($!runtime.endpoint), :timeout-ms($!runtime.timeout-ms));
                 my $left = try uninterrupted({ $runtime.execute($lookup, :incarnation($identity), :!check) });
                 $runtime.close;
                 $started = handle($_) with $left.defined ?? answers($ids, $left)[0] !! Nil;

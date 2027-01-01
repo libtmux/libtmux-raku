@@ -210,6 +210,8 @@ has Incarnation:D $.incarnation is required;
 has SessionId:D $.session-id is required;
 #| Pane the start created, which holds the program.
 has PaneId:D $.pane-id is required;
+#| Time limit of each tmux command in milliseconds; a start passes that of its Server.
+has Positive:D $.timeout-ms = 10_000;
 #| Process ID of the program, as tmux gave it when it started the program.
 has Positive $.pid;
 
@@ -219,7 +221,7 @@ method !gate(Str:D $method --> Nil) {
 }
 
 method !with-runtime(&body) {
-    my $runtime = Runtime.new(:endpoint($!endpoint));
+    my $runtime = Runtime.new(:endpoint($!endpoint), :$!timeout-ms);
     my $value;
     my $failure;
     try { $value = body($runtime); CATCH { default { $failure = $_ } } }
@@ -448,10 +450,10 @@ method close(--> Nil) is single-operation {
 A Program names one program in one daemon incarnation and holds no process and
 no descriptor. C<Server.start-program> creates a detached session for it and
 returns this handle, and C<Server.run-program> does the whole run in one call.
-A method that talks to tmux opens a short-lived client and closes it. At most
-four of these uses of tmux run at once in one process and the others wait their
-turn, so with many programs at once a deadline or a cancellation can take
-effect late.
+A method that talks to tmux opens a short-lived client and closes it, under the
+C<:timeout-ms> of the Server that started the program. At most four of these
+uses of tmux run at once in one process and the others wait their turn, so with
+many programs at once a deadline or a cancellation can take effect late.
 
 C<pid> is the program's process ID. Once something else has respawned the pane,
 with another program, with the same one or with none, C<wait>, C<capture> and
